@@ -1,22 +1,4 @@
-# Python cache & virtual environments
+venv
 __pycache__/
 *.py[cod]
-.venv/
-venv/
-env/
-
-# Data & binary files
-data/
-*.wav
-*.mp3
-*.png
-*.jpg
-*.jpeg
-*.db
-*.sqlite
-*.sqlite3
-
-# IDE & OS files
-.vscode/
-.DS_Store
-Thumbs.db
+.env
