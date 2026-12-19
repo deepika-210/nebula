@@ -1,0 +1,145 @@
+{
+    "receipt_01.jpg": {
+        "subtotal": "60.000",
+        "tax": "5.455",
+        "total": "60.000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_02.jpg": {
+        "subtotal": null,
+        "tax": null,
+        "total": "91000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_03.jpg": {
+        "subtotal": "28,000",
+        "tax": null,
+        "total": "28,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_04.jpg": {
+        "subtotal": "11,000",
+        "tax": null,
+        "total": "11,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_05.jpg": {
+        "subtotal": "194,000",
+        "tax": null,
+        "total": "174,600",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_06.jpg": {
+        "subtotal": "28.182",
+        "tax": "2.818",
+        "total": "31.000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_07.jpg": {
+        "subtotal": null,
+        "tax": null,
+        "total": "46,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_08.jpg": {
+        "subtotal": "100,909",
+        "tax": "10,091",
+        "total": "111,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_09.jpg": {
+        "subtotal": "45,455",
+        "tax": "4,545",
+        "total": "50,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_10.jpg": {
+        "subtotal": "36000",
+        "tax": null,
+        "total": null,
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_11.jpg": {
+        "subtotal": "17,000",
+        "tax": null,
+        "total": "17,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_12.jpg": {
+        "subtotal": null,
+        "tax": null,
+        "total": "230,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_13.jpg": {
+        "subtotal": null,
+        "tax": null,
+        "total": "120,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_14.jpg": {
+        "subtotal": [
+            "46.636",
+            "46.636"
+        ],
+        "tax": "4.664",
+        "total": "51.300",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_15.jpg": {
+        "subtotal": "238,000",
+        "tax": "25,585",
+        "total": "281,435",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_16.jpg": {
+        "subtotal": null,
+        "tax": null,
+        "total": "63.000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "receipt_17.jpg": {
+        "subtotal": "63,636",
+        "tax": "6,364",
+        "total": "70,000",
+        "verified": false,
+        "verification_notes": ""
+    },
+    "custom_01.jpg": {
+        "subtotal": "250.00",
+        "tax": "12.50",
+        "total": "262.50",
+        "verified": false,
+        "verification_notes": "Verify against photographed receipt."
+    },
+    "custom_02.jpg": {
+        "subtotal": "300.00",
+        "tax": "15.00",
+        "total": "315.00",
+        "verified": false,
+        "verification_notes": "Verify against photographed receipt."
+    },
+    "custom_03.jpg": {
+        "subtotal": "1200.00",
+        "tax": "60.00",
+        "total": "1260.00",
+        "verified": false,
+        "verification_notes": "Verify against photographed receipt."
+    }
+}
