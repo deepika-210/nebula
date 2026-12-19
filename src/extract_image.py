@@ -1,10 +1,15 @@
 
 import re
+import cv2
 from pathlib import Path
 from statistics import mean
-
+import gc
 from paddleocr import PaddleOCR
 from schemas import ExtractionResult
+
+
+# Image preprocessing configuration
+MAX_IMAGE_SIDE = 3000
 
 
 # Initialize PaddleOCR
@@ -13,6 +18,47 @@ ocr = PaddleOCR(
     lang="en",
     enable_mkldnn=False
 )
+
+
+def preprocess_image(image_path: str):
+    """
+    Load and resize an image if its largest dimension
+    exceeds MAX_IMAGE_SIDE.
+
+    Preserves aspect ratio and does not modify original files.
+    """
+
+    img = cv2.imread(str(image_path))
+
+    if img is None:
+        raise ValueError(f"Unable to load image: {image_path}")
+
+    height, width = img.shape[:2]
+    original_shape = (height, width)
+
+    largest_side = max(height, width)
+
+    if largest_side > MAX_IMAGE_SIDE:
+
+        scale = MAX_IMAGE_SIDE / largest_side
+
+        new_width = int(width * scale)
+        new_height = int(height * scale)
+
+        img = cv2.resize(
+            img,
+            (new_width, new_height),
+            interpolation=cv2.INTER_AREA
+        )
+
+        print(
+            f"Resized: {original_shape} -> {img.shape[:2]}"
+        )
+
+    else:
+        print(f"No resizing needed: {original_shape}")
+
+    return img
 
 
 def extract_image(image_path: str) -> ExtractionResult:
@@ -33,14 +79,17 @@ def extract_image(image_path: str) -> ExtractionResult:
     if not Path(image_path).is_file():
         raise FileNotFoundError(f"Image not found: {image_path}")
 
-    # 1. Run PaddleOCR
-    result = ocr.predict(image_path)
+    # 1. Load and preprocess image
+    processed_image = preprocess_image(image_path)
 
-    # 2. Initialize storage
+    # 2. Run PaddleOCR
+    result = ocr.predict(processed_image)
+
+    # 3. Initialize storage
     extracted_lines = []
     confidence_scores = []
 
-    # 3. Extract detected text and confidence scores
+    # 4. Extract detected text and confidence scores
     if result:
         for page in result:
 
@@ -57,8 +106,8 @@ def extract_image(image_path: str) -> ExtractionResult:
     # Combine all detected text
     raw_text = "\n".join(extracted_lines)
 
-    # 4. Regex pattern for monetary amounts
-    amount_pattern = r"[-+]?\s*(?:₹|Rs\.?\s*)?\s*\d[\d,]*(?:\.\d{1,2})?"
+    # 5. Regex pattern for monetary amounts
+    amount_pattern = r"[-+]?\d[\d,]*(?:\.\d{1,3})?"
 
     subtotal = None
     tax = None
@@ -70,9 +119,7 @@ def extract_image(image_path: str) -> ExtractionResult:
         "total": None
     }
 
-    # 5. Extract subtotal, tax and total
-
-    amount_pattern = r"[-+]?\d[\d,]*(?:\.\d{1,3})?"
+    # 6. Extract subtotal, tax and total
 
     for i, line in enumerate(extracted_lines):
 
@@ -126,8 +173,6 @@ def extract_image(image_path: str) -> ExtractionResult:
                 next_line = extracted_lines[j].strip()
                 next_line_upper = next_line.upper()
 
-                # If this line contains QTY or QUANTITY,
-                # the following numeric line is likely the quantity.
                 if re.search(r"\b(QTY|QUANTITY)\b", next_line_upper):
                     quantity_line_found = True
                     continue
@@ -143,13 +188,12 @@ def extract_image(image_path: str) -> ExtractionResult:
 
                     amount = float(match.group().replace(",", ""))
 
-                    # Avoid negative discount amounts
                     if amount >= 0:
                         total = amount
                         field_confidences["total"] = confidence_scores[j]
                         break
 
-    # 6. Calculate mean confidence across extracted fields
+    # 7. Calculate mean confidence across extracted fields
     valid_confidences = [
         score for score in field_confidences.values()
         if score is not None
@@ -161,7 +205,7 @@ def extract_image(image_path: str) -> ExtractionResult:
         else None
     )
 
-    # 7. Return structured ExtractionResult
+    # 8. Return structured ExtractionResult
     return ExtractionResult(
         source_type="image",
         source_file=image_path,
@@ -174,19 +218,62 @@ def extract_image(image_path: str) -> ExtractionResult:
 
 
 # Test the extractor
+
 if __name__ == "__main__":
 
-    image_path = "data/receipts/raw/receipt_01.jpg"
+    # Find all receipt images
+    image_folder = Path("data/receipts/raw")
 
-    extraction = extract_image(image_path)
+    image_files = sorted(
+        list(image_folder.glob("*.jpg")) +
+        list(image_folder.glob("*.jpeg")) +
+        list(image_folder.glob("*.png"))
+    )
 
-    print("\n========== OCR EXTRACTION RESULT ==========")
+    print(f"\nFound {len(image_files)} receipt images")
 
-    print("Source:", extraction.source_file)
-    print("Raw Text:\n", extraction.raw_text)
-    print("Subtotal:", extraction.subtotal)
-    print("Tax:", extraction.tax)
-    print("Total:", extraction.total)
-    print("Confidence:", extraction.confidence)
+    success_count = 0
+    partial_count = 0
+    failed_count = 0
 
-    print("===========================================")
+    # Process every image
+    for image_path in image_files:
+
+        print("\n" + "=" * 50)
+        print("Processing:", image_path.name)
+        print("=" * 50)
+
+        try:
+            extraction = extract_image(str(image_path))
+
+            print("Subtotal:", extraction.subtotal)
+            print("Tax:", extraction.tax)
+            print("Total:", extraction.total)
+            print("Confidence:", extraction.confidence)
+
+            if (
+                extraction.subtotal is not None
+                and extraction.tax is not None
+                and extraction.total is not None
+            ):
+                print("Status: SUCCESS")
+                success_count += 1
+
+            else:
+                print("Status: PARTIAL EXTRACTION")
+                partial_count += 1
+
+        except Exception as e:
+            print("Status: FAILED")
+            print("Error:", e)
+            failed_count += 1
+            
+        finally:
+            gc.collect()
+
+    print("\n========== BATCH TEST SUMMARY ==========")
+    print("Total images:", len(image_files))
+    print("Successful:", success_count)
+    print("Partial:", partial_count)
+    print("Failed:", failed_count)
+    print("========================================")
