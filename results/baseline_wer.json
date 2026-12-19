@@ -1,0 +1,83 @@
+{
+  "overall_wer": 0.8718,
+  "clips": [
+    {
+      "file": "s2_bwam8s_clean.wav",
+      "ground_truth": "bin white at m eight soon",
+      "prediction": "bit more than 8 soon",
+      "wer": 0.8333
+    },
+    {
+      "file": "s2_lgas3p_clean.wav",
+      "ground_truth": "lay green at s three please",
+      "prediction": "by green attest 3 please",
+      "wer": 0.6667
+    },
+    {
+      "file": "s2_lgwg1n_clean.wav",
+      "ground_truth": "lay green with g one now",
+      "prediction": "like green with g1 now",
+      "wer": 0.5
+    },
+    {
+      "file": "s2_lgwg4a_clean.wav",
+      "ground_truth": "lay green with g four again",
+      "prediction": "they dream with g4k",
+      "wer": 0.8333
+    },
+    {
+      "file": "s3_briz6p_clean.wav",
+      "ground_truth": "bin red in z six please",
+      "prediction": "in red in z6 please",
+      "wer": 0.5
+    },
+    {
+      "file": "s3_bwam7s_clean.wav",
+      "ground_truth": "bin white at m seven soon",
+      "prediction": "if you want you have to send it soon",
+      "wer": 1.3333
+    },
+    {
+      "file": "s3_bwam8p_clean.wav",
+      "ground_truth": "bin white at m eight please",
+      "prediction": "big one have m8 please",
+      "wer": 0.8333
+    },
+    {
+      "file": "s4_bgbn8a_clean.wav",
+      "ground_truth": "bin green by n eight again",
+      "prediction": "i think well be fine next year huh",
+      "wer": 1.3333
+    },
+    {
+      "file": "s4_lbbq5n_clean.wav",
+      "ground_truth": "lay blue by q five now",
+      "prediction": "leave the link back here so im done",
+      "wer": 1.3333
+    },
+    {
+      "file": "s4_lbix1n_clean.wav",
+      "ground_truth": "lay blue in x one now",
+      "prediction": "well see you in the next one",
+      "wer": 1.0
+    },
+    {
+      "file": "s6_pwax1p_clean.wav",
+      "ground_truth": "place white at x one please",
+      "prediction": "place for the next one please",
+      "wer": 0.5
+    },
+    {
+      "file": "s6_sbag3n_clean.wav",
+      "ground_truth": "set blue at g three now",
+      "prediction": "lets play with g3 now",
+      "wer": 0.8333
+    },
+    {
+      "file": "s6_sgwv7n_clean.wav",
+      "ground_truth": "set green with v seven now",
+      "prediction": "suscript lisas now",
+      "wer": 0.8333
+    }
+  ]
+}
