@@ -1,9 +1,4 @@
 
-# ==========================================================
-# NEBULA - DAY 2
-# MEMBER A: CORD-v2 + CUSTOM RECEIPT DATASET
-# ==========================================================
-
 import os
 import json
 from PIL import Image, ImageDraw, ImageFont
