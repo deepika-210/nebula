@@ -15,7 +15,9 @@ def preprocess_audio(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     audio, sr = librosa.load(input_path, sr=target_sr, mono=True)
-    cleaned_audio = nr.reduce_noise(y=audio, sr=sr)
+    cleaned_audio = nr.reduce_noise(y=audio, sr=sr, prop_decrease=0.25)
+
+
 
     output_path = output_dir / f"{input_path.stem}_clean.wav"
     sf.write(output_path, cleaned_audio, sr)

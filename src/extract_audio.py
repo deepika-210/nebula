@@ -12,9 +12,10 @@ class TranscriptResult(BaseModel):
 
 def transcribe_audio(
     audio_path: str | Path,
-    model_size: str = "tiny",
+    model_size: str = "base",
     device: str = "cpu",
     compute_type: str = "int8",
+    language: str = "en",
 ) -> TranscriptResult:
     """Transcribe an audio file using Faster-Whisper."""
     audio_path = Path(audio_path)
@@ -22,7 +23,7 @@ def transcribe_audio(
 
     # Load with librosa to avoid PyAV 'metadata_errors' version mismatch
     audio, _ = librosa.load(str(audio_path), sr=16000, mono=True)
-    segments, info = model.transcribe(audio, beam_size=5)
+    segments, info = model.transcribe(audio, beam_size=5, language=language)
     full_text = " ".join(segment.text.strip() for segment in segments)
 
     return TranscriptResult(
