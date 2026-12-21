@@ -1,0 +1,35 @@
+{
+  "project": "NEBULA",
+  "week": 1,
+  "day": 5,
+  "receipts": {
+    "num_samples": 20,
+    "raw_baseline": {
+      "overall_exact_match_pct": null,
+      "field_exact_match_pct": {
+        "subtotal": null,
+        "tax": null,
+        "total": null
+      }
+    },
+    "preprocessed": {
+      "overall_exact_match_pct": null,
+      "field_exact_match_pct": {
+        "subtotal": null,
+        "tax": null,
+        "total": null
+      }
+    },
+    "improvement_pct": null
+  },
+  "audio": {
+    "num_samples": 15,
+    "raw_baseline": {
+      "corpus_wer": null
+    },
+    "preprocessed": {
+      "corpus_wer": null
+    },
+    "wer_reduction": null
+  }
+}
