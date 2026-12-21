@@ -1,18 +1,16 @@
 
 import re
 import cv2
+import gc
+
 from pathlib import Path
 from statistics import mean
-import gc
 from paddleocr import PaddleOCR
 from schemas import ExtractionResult
 
 
-# Image preprocessing configuration
 MAX_IMAGE_SIDE = 3000
 
-
-# Initialize PaddleOCR
 ocr = PaddleOCR(
     use_textline_orientation=True,
     lang="en",
@@ -20,94 +18,408 @@ ocr = PaddleOCR(
 )
 
 
-def preprocess_image(image_path: str):
-    """
-    Load and resize an image if its largest dimension
-    exceeds MAX_IMAGE_SIDE.
+# ============================================================
+# AMOUNT PARSING
+# ============================================================
 
-    Preserves aspect ratio and does not modify original files.
-    """
+def parse_amount(text: str) -> float | None:
+
+    text = text.strip()
+
+    # Remove currency symbols
+    text = re.sub(r"(?i)Rp\.?", "", text)
+    text = re.sub(r"[$€£]", "", text)
+    text = text.strip()
+
+    # Ignore percentages
+    if "%" in text:
+        return None
+
+    # Extract numeric candidates
+    matches = re.findall(
+        r"(?<![A-Za-z])[-+]?\d[\d.,]*",
+        text
+    )
+
+    for amount in matches:
+
+        amount = amount.strip()
+
+        # Ignore small standalone integers (usually quantities)
+        if amount.isdigit() and len(amount) < 3:
+            continue
+
+        negative = amount.startswith("-")
+        amount = amount.lstrip("+-")
+
+        if not amount:
+            continue
+
+        if "," in amount and "." in amount:
+
+            if amount.rfind(",") > amount.rfind("."):
+                amount = (
+                    amount.replace(".", "")
+                    .replace(",", ".")
+                )
+            else:
+                amount = amount.replace(",", "")
+
+        elif "," in amount:
+
+            parts = amount.split(",")
+
+            if len(parts[-1]) == 3:
+                amount = "".join(parts)
+            else:
+                amount = (
+                    "".join(parts[:-1])
+                    + "."
+                    + parts[-1]
+                )
+
+        elif "." in amount:
+
+            parts = amount.split(".")
+
+            # Indonesian thousands separator
+            if len(parts[-1]) == 3:
+                amount = "".join(parts)
+
+            elif len(parts[-1]) in (1, 2):
+                amount = (
+                    "".join(parts[:-1])
+                    + "."
+                    + parts[-1]
+                )
+
+        try:
+            value = float(amount)
+            return -value if negative else value
+
+        except ValueError:
+            continue
+
+    return None
+
+
+# ============================================================
+# LABEL DETECTION
+# ============================================================
+
+def normalize(text: str) -> str:
+
+    text = text.upper()
+
+    # OCR substitutions
+    text = text.replace("8", "O")
+    text = text.replace("0", "O")
+
+    return re.sub(r"[^A-Z]", "", text)
+
+
+def is_subtotal(text: str) -> bool:
+
+    value = normalize(text)
+
+    patterns = (
+        "SUBTOTAL",
+        "SUBTOTAI",
+        "SUBTOTA",
+        "SUBTTL",
+        "SUBTOFAL",
+        "SUBT0TAL"
+    )
+
+    if any(pattern in value for pattern in patterns):
+        return True
+
+    # Handle split OCR labels
+    return bool(
+        re.search(r"SUB.*T[O0]T", text.upper())
+    )
+
+
+def is_tax(text: str) -> bool:
+
+    upper = text.upper()
+
+    if re.search(
+        r"\b(TAX|GST|CGST|SGST|IGST)\b",
+        upper
+    ):
+        return True
+
+    if re.search(r"PB\s*[-.]?\s*1", upper):
+        return True
+
+    return False
+
+
+def is_total(text: str) -> bool:
+
+    upper = text.upper()
+
+    # Do not confuse total discount with actual total
+    if re.search(
+        r"TOTAL\s*(DISC|DISCOUNT)",
+        upper
+    ):
+        return False
+
+    if re.search(
+        r"TOTAL\s*(ITEMS|QTY|QUANTITY|KEMBALIAN)",
+        upper
+    ):
+        return False
+
+    return bool(
+        re.search(
+            r"\b(GRAND\s*TOTAL|TOTAL\s*SALES|TOTAL)\b",
+            upper
+        )
+    )
+
+
+def is_payment(text: str) -> bool:
+
+    upper = text.upper()
+
+    return bool(
+        re.search(
+            r"\b(CASH|CARD|PAYMENT|TUNAI|CHANGE|"
+            r"KEMBALIAN|VISA|EDC|COUPON)\b",
+            upper
+        )
+    )
+
+
+# ============================================================
+# AMOUNT EXTRACTION
+# ============================================================
+
+def extract_amount_from_line(
+    line: str,
+    field: str
+) -> float | None:
+
+    cleaned = line.upper()
+
+    # Remove field label
+    if field == "subtotal":
+
+        cleaned = re.sub(
+            r"SUB[\s-]*T[O0]T[A4]I?",
+            " ",
+            cleaned
+        )
+
+    elif field == "tax":
+
+        cleaned = re.sub(
+            r"PB\s*[-.]?\s*1",
+            " ",
+            cleaned
+        )
+
+        cleaned = re.sub(
+            r"\b(TAX|GST|CGST|SGST|IGST)\b",
+            " ",
+            cleaned
+        )
+
+    elif field == "total":
+
+        cleaned = re.sub(
+            r"GRAND\s*TOTAL|TOTAL\s*SALES|TOTAL",
+            " ",
+            cleaned
+        )
+
+    # Ignore quantities and percentages in parentheses
+    cleaned = re.sub(
+        r"\([^)]*\)",
+        " ",
+        cleaned
+    )
+
+    cleaned = re.sub(
+        r"\d+(?:[.,]\d+)?\s*%",
+        " ",
+        cleaned
+    )
+
+    # Remove text identifiers and item quantities
+    return parse_amount(cleaned)
+
+
+def find_field_amount(
+    lines: list[str],
+    scores: list[float],
+    index: int,
+    field: str,
+    lookahead: int = 3
+):
+
+    line = lines[index]
+
+    # First check for an actual inline amount
+    amount = extract_amount_from_line(line, field)
+
+    if amount is not None and amount >= 0:
+        return amount, scores[index]
+
+    # Search following OCR lines
+    for j in range(
+        index + 1,
+        min(index + lookahead + 1, len(lines))
+    ):
+
+        current = lines[j].strip()
+
+        # Stop at another field
+        if (
+            is_subtotal(current)
+            or is_tax(current)
+            or is_total(current)
+            or is_payment(current)
+        ):
+            break
+
+        amount = parse_amount(current)
+
+        if amount is not None and amount >= 0:
+            return amount, scores[j]
+
+    return None, None
+
+
+# ============================================================
+# TOTAL EXTRACTION
+# ============================================================
+
+def find_total(
+    lines: list[str],
+    scores: list[float]
+):
+
+    for i, line in enumerate(lines):
+
+        if not is_total(line):
+            continue
+
+        # Special case: amount before TOTAL
+        # Example:
+        # 63.000
+        # TOTAL
+        # CASH
+        #
+        # The amount before TOTAL is the bill total.
+
+        if i > 0:
+
+            previous = lines[i - 1].strip()
+
+            previous_amount = parse_amount(previous)
+
+            if (
+                previous_amount is not None
+                and previous_amount >= 0
+                and not is_payment(previous)
+            ):
+                return previous_amount, scores[i - 1]
+
+        # Search after TOTAL
+        for j in range(
+            i + 1,
+            min(i + 6, len(lines))
+        ):
+
+            current = lines[j].strip()
+
+            # Never cross payment or another field
+            if is_payment(current):
+                break
+
+            if (
+                is_subtotal(current)
+                or is_tax(current)
+                or is_total(current)
+            ):
+                break
+
+            amount = parse_amount(current)
+
+            if amount is not None and amount >= 0:
+                return amount, scores[j]
+
+    return None, None
+
+
+# ============================================================
+# IMAGE PREPROCESSING
+# ============================================================
+
+def preprocess_image(image_path: str):
 
     img = cv2.imread(str(image_path))
 
     if img is None:
-        raise ValueError(f"Unable to load image: {image_path}")
+        raise ValueError(
+            f"Unable to load image: {image_path}"
+        )
 
     height, width = img.shape[:2]
-    original_shape = (height, width)
 
-    largest_side = max(height, width)
+    if max(height, width) > MAX_IMAGE_SIDE:
 
-    if largest_side > MAX_IMAGE_SIDE:
-
-        scale = MAX_IMAGE_SIDE / largest_side
-
-        new_width = int(width * scale)
-        new_height = int(height * scale)
+        scale = MAX_IMAGE_SIDE / max(height, width)
 
         img = cv2.resize(
             img,
-            (new_width, new_height),
+            (
+                int(width * scale),
+                int(height * scale)
+            ),
             interpolation=cv2.INTER_AREA
         )
-
-        print(
-            f"Resized: {original_shape} -> {img.shape[:2]}"
-        )
-
-    else:
-        print(f"No resizing needed: {original_shape}")
 
     return img
 
 
+# ============================================================
+# MAIN EXTRACTION
+# ============================================================
+
 def extract_image(image_path: str) -> ExtractionResult:
-    """
-    Extract receipt information from an image using PaddleOCR.
-
-    Args:
-        image_path: Path to the receipt image.
-
-    Returns:
-        ExtractionResult containing OCR text, subtotal, tax,
-        total and confidence.
-    """
 
     image_path = str(image_path)
 
-    # Check whether image exists
     if not Path(image_path).is_file():
-        raise FileNotFoundError(f"Image not found: {image_path}")
+        raise FileNotFoundError(image_path)
 
-    # 1. Load and preprocess image
-    processed_image = preprocess_image(image_path)
+    image = preprocess_image(image_path)
 
-    # 2. Run PaddleOCR
-    result = ocr.predict(processed_image)
+    result = ocr.predict(image)
 
-    # 3. Initialize storage
-    extracted_lines = []
-    confidence_scores = []
+    lines = []
+    scores = []
 
-    # 4. Extract detected text and confidence scores
     if result:
+
         for page in result:
 
             data = page.json["res"]
 
-            texts = data["rec_texts"]
-            scores = data["rec_scores"]
+            for text, score in zip(
+                data["rec_texts"],
+                data["rec_scores"]
+            ):
 
-            for text, score in zip(texts, scores):
+                lines.append(str(text))
+                scores.append(float(score))
 
-                extracted_lines.append(str(text))
-                confidence_scores.append(float(score))
-
-    # Combine all detected text
-    raw_text = "\n".join(extracted_lines)
-
-    # 5. Regex pattern for monetary amounts
-    amount_pattern = r"[-+]?\d[\d,]*(?:\.\d{1,3})?"
+    raw_text = "\n".join(lines)
 
     subtotal = None
     tax = None
@@ -119,93 +431,53 @@ def extract_image(image_path: str) -> ExtractionResult:
         "total": None
     }
 
-    # 6. Extract subtotal, tax and total
+    # SUBTOTAL
+    for i, line in enumerate(lines):
 
-    for i, line in enumerate(extracted_lines):
+        if is_subtotal(line):
 
-        upper_line = line.upper().strip()
+            amount, confidence = find_field_amount(
+                lines,
+                scores,
+                i,
+                "subtotal"
+            )
 
-        # Get amount from the same line or the next line
-        amount_text = line
+            if amount is not None:
+                subtotal = amount
+                field_confidences["subtotal"] = confidence
 
-        if i + 1 < len(extracted_lines):
-            amount_text += " " + extracted_lines[i + 1]
+    # TAX
+    for i, line in enumerate(lines):
 
-        # --------------------------------
-        # Extract SUBTOTAL
-        # --------------------------------
+        if is_tax(line):
 
-        if re.search(r"\bSUB[\s-]?TOTAL\b", upper_line):
+            amount, confidence = find_field_amount(
+                lines,
+                scores,
+                i,
+                "tax"
+            )
 
-            match = re.search(amount_pattern, amount_text)
+            if amount is not None:
+                tax = amount
+                field_confidences["tax"] = confidence
 
-            if match:
-                subtotal = float(match.group().replace(",", ""))
-                field_confidences["subtotal"] = confidence_scores[i]
+    # TOTAL
+    total, confidence = find_total(lines, scores)
 
-        # --------------------------------
-        # Extract TAX
-        # --------------------------------
+    field_confidences["total"] = confidence
 
-        elif re.search(r"\b(TAX|GST|CGST|SGST|IGST)\b", upper_line):
-
-            match = re.search(amount_pattern, amount_text)
-
-            if match:
-                tax = float(match.group().replace(",", ""))
-                field_confidences["tax"] = confidence_scores[i]
-
-        # --------------------------------
-        # Extract TOTAL
-        # --------------------------------
-
-        elif re.search(r"\b(GRAND\s+TOTAL|TOTAL)\b", upper_line):
-
-            # Ignore discount-related totals
-            if re.search(r"\b(DISC|DISCOUNT)\b", upper_line):
-                continue
-
-            quantity_line_found = False
-
-            # Search the next few OCR lines for the actual total
-            for j in range(i + 1, min(i + 7, len(extracted_lines))):
-
-                next_line = extracted_lines[j].strip()
-                next_line_upper = next_line.upper()
-
-                if re.search(r"\b(QTY|QUANTITY)\b", next_line_upper):
-                    quantity_line_found = True
-                    continue
-
-                # Skip the numeric quantity immediately after QTY
-                if quantity_line_found:
-                    quantity_line_found = False
-                    continue
-
-                match = re.search(amount_pattern, next_line)
-
-                if match:
-
-                    amount = float(match.group().replace(",", ""))
-
-                    if amount >= 0:
-                        total = amount
-                        field_confidences["total"] = confidence_scores[j]
-                        break
-
-    # 7. Calculate mean confidence across extracted fields
-    valid_confidences = [
-        score for score in field_confidences.values()
-        if score is not None
+    valid = [
+        value
+        for value in field_confidences.values()
+        if value is not None
     ]
 
     average_confidence = (
-        mean(valid_confidences)
-        if valid_confidences
-        else None
+        mean(valid) if valid else None
     )
 
-    # 8. Return structured ExtractionResult
     return ExtractionResult(
         source_type="image",
         source_file=image_path,
@@ -217,63 +489,67 @@ def extract_image(image_path: str) -> ExtractionResult:
     )
 
 
-# Test the extractor
+# ============================================================
+# BATCH TEST
+# ============================================================
 
 if __name__ == "__main__":
 
-    # Find all receipt images
-    image_folder = Path("data/receipts/raw")
+    folder = Path("data/receipts/raw")
 
-    image_files = sorted(
-        list(image_folder.glob("*.jpg")) +
-        list(image_folder.glob("*.jpeg")) +
-        list(image_folder.glob("*.png"))
+    files = sorted(
+        list(folder.glob("*.jpg"))
+        + list(folder.glob("*.jpeg"))
+        + list(folder.glob("*.png"))
     )
 
-    print(f"\nFound {len(image_files)} receipt images")
+    print(f"Found {len(files)} images")
 
-    success_count = 0
-    partial_count = 0
-    failed_count = 0
+    success = 0
+    partial = 0
+    failed = 0
 
-    # Process every image
-    for image_path in image_files:
+    for path in files:
 
         print("\n" + "=" * 50)
-        print("Processing:", image_path.name)
+        print("Processing:", path.name)
         print("=" * 50)
 
         try:
-            extraction = extract_image(str(image_path))
 
-            print("Subtotal:", extraction.subtotal)
-            print("Tax:", extraction.tax)
-            print("Total:", extraction.total)
-            print("Confidence:", extraction.confidence)
+            result = extract_image(str(path))
 
-            if (
-                extraction.subtotal is not None
-                and extraction.tax is not None
-                and extraction.total is not None
+            print("Subtotal:", result.subtotal)
+            print("Tax:", result.tax)
+            print("Total:", result.total)
+            print("Confidence:", result.confidence)
+
+            if all(
+                value is not None
+                for value in (
+                    result.subtotal,
+                    result.tax,
+                    result.total
+                )
             ):
-                print("Status: SUCCESS")
-                success_count += 1
+                success += 1
+                print("SUCCESS")
 
             else:
-                print("Status: PARTIAL EXTRACTION")
-                partial_count += 1
+                partial += 1
+                print("PARTIAL")
 
-        except Exception as e:
-            print("Status: FAILED")
-            print("Error:", e)
-            failed_count += 1
-            
+        except Exception as exc:
+
+            failed += 1
+            print("FAILED:", exc)
+
         finally:
             gc.collect()
 
-    print("\n========== BATCH TEST SUMMARY ==========")
-    print("Total images:", len(image_files))
-    print("Successful:", success_count)
-    print("Partial:", partial_count)
-    print("Failed:", failed_count)
-    print("========================================")
+    print("\n========== SUMMARY ==========")
+    print("Total:", len(files))
+    print("Successful:", success)
+    print("Partial:", partial)
+    print("Failed:", failed)
+
