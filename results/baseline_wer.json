@@ -1,0 +1,84 @@
+{
+  "mode": "raw",
+  "overall_wer": 0.7692,
+  "clips": [
+    {
+      "file": "s2_bwam8s.wav",
+      "reference": "bin white at m eight soon",
+      "hypothesis": "been wider than eight soon",
+      "wer": 0.6667
+    },
+    {
+      "file": "s2_lgas3p.wav",
+      "reference": "lay green at s three please",
+      "hypothesis": "by green attest 3 please",
+      "wer": 0.6667
+    },
+    {
+      "file": "s2_lgwg1n.wav",
+      "reference": "lay green with g one now",
+      "hypothesis": "like green with g1 now",
+      "wer": 0.5
+    },
+    {
+      "file": "s2_lgwg4a.wav",
+      "reference": "lay green with g four again",
+      "hypothesis": "they cream with jeep for a gang",
+      "wer": 1.0
+    },
+    {
+      "file": "s3_briz6p.wav",
+      "reference": "bin red in z six please",
+      "hypothesis": "been read in z6 please",
+      "wer": 0.6667
+    },
+    {
+      "file": "s3_bwam7s.wav",
+      "reference": "bin white at m seven soon",
+      "hypothesis": "ive been wide to that end of 7 soon",
+      "wer": 1.3333
+    },
+    {
+      "file": "s3_bwam8p.wav",
+      "reference": "bin white at m eight please",
+      "hypothesis": "been white at m8 please",
+      "wer": 0.5
+    },
+    {
+      "file": "s4_bgbn8a.wav",
+      "reference": "bin green by n eight again",
+      "hypothesis": "its been great finding together",
+      "wer": 1.0
+    },
+    {
+      "file": "s4_lbbq5n.wav",
+      "reference": "lay blue by q five now",
+      "hypothesis": "live blue by q5 now",
+      "wer": 0.5
+    },
+    {
+      "file": "s4_lbix1n.wav",
+      "reference": "lay blue in x one now",
+      "hypothesis": "they want to do the next one",
+      "wer": 1.1667
+    },
+    {
+      "file": "s6_pwax1p.wav",
+      "reference": "place white at x one please",
+      "hypothesis": "place wise at x1 please",
+      "wer": 0.5
+    },
+    {
+      "file": "s6_sbag3n.wav",
+      "reference": "set blue at g three now",
+      "hypothesis": "thats blue and g3 now",
+      "wer": 0.6667
+    },
+    {
+      "file": "s6_sgwv7n.wav",
+      "reference": "set green with v seven now",
+      "hypothesis": "thats great but be careful now",
+      "wer": 0.8333
+    }
+  ]
+}
