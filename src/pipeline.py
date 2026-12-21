@@ -58,7 +58,9 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool) -> Any:
 
         print("[2/3] Preprocessing image (grayscale, denoise, CLAHE, deskew)...")
         if hasattr(preprocess_image, "preprocess_image"):
-            target_path = Path(preprocess_image.preprocess_image(str(file_path)))
+            target_path = preprocess_image.process_path(file_path, Path("data/processed/images"))[0][0]
+
+
         else:
             raise AttributeError(
                 "No 'preprocess_image(path)' function found in src/preprocess_image.py"
@@ -80,7 +82,7 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool) -> Any:
         )
 
     print("\n--- Pipeline Result (Receipt Image) ---")
-    print(json.dumps(serialize_result(result), indent=2, ensure_ascii=False))
+    print(json.dumps(serialize_result(result), indent=2, ensure_ascii=False,default=str))
     return result
 
 
