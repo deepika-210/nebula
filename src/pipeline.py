@@ -1,5 +1,6 @@
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -125,7 +126,11 @@ def main() -> None:
         help="Whether to run preprocessing before extraction (true/false)",
     )
     args = parser.parse_args()
-    run_pipeline(args.input, args.preprocess)
+    try:
+        run_pipeline(args.input, args.preprocess)
+    except IngestionError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":
