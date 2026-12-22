@@ -1,6 +1,8 @@
 from pathlib import Path
 from typing import Literal
 
+from PIL import Image, UnidentifiedImageError
+
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 AUDIO_EXTENSIONS = {".wav"}
 
@@ -42,6 +44,13 @@ def validate_and_classify(file_path: str | Path) -> dict:
                 raise IngestionError(f"Unreadable or empty content: {path}")
     except OSError as exc:
         raise IngestionError(f"Unreadable file {path}: {exc}") from exc
+
+    if ext in IMAGE_EXTENSIONS:
+        try:
+            with Image.open(path) as image:
+                image.verify()
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            raise IngestionError(f"Invalid image file blocked: {path}") from exc
 
     return {
         "path": str(path),

@@ -1,7 +1,9 @@
 import sys
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 # Allow importing modules from src/
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
@@ -41,11 +43,20 @@ def test_corrupt_or_directory_path_blocked(tmp_path: Path):
 
 def test_valid_image_classified(tmp_path: Path):
     valid_img = tmp_path / "receipt.jpg"
-    valid_img.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 32)
+    image_bytes = BytesIO()
+    Image.new("RGB", (1, 1), "white").save(image_bytes, format="JPEG")
+    valid_img.write_bytes(image_bytes.getvalue())
     meta = validate_and_classify(valid_img)
     assert meta["media_type"] == "image"
     assert meta["extension"] == ".jpg"
     assert meta["size_bytes"] > 0
+
+
+def test_invalid_image_content_blocked(tmp_path: Path):
+    invalid_img = tmp_path / "receipt.jpg"
+    invalid_img.write_text("This is not a valid image file", encoding="utf-8")
+    with pytest.raises(IngestionError, match="Invalid image file"):
+        validate_and_classify(invalid_img)
 
 
 def test_valid_audio_classified(tmp_path: Path):
