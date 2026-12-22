@@ -1,61 +1,65 @@
 # NEBULA
-## Speech / Audio Pipeline
 
-### Setup
-Install dependencies inside your virtual environment (`venv`):
+NEBULA provides audio and receipt-image processing pipelines for preprocessing media and extracting useful information.
+
+## Prerequisites
+
+- Python 3.10 or later
+- A virtual environment is recommended
+
+## Installation
+
+From the repository root, create and activate a virtual environment:
+
 ```powershell
-pip install -r requirements.txt
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-### Usage
+## Speech and Audio Pipeline
 
-**1. Preprocess audio** (resample to 16 kHz mono and apply tuned noise reduction with `prop_decrease=0.25`):
+Resample and preprocess audio with the configured noise-reduction settings:
+
 ```powershell
 python src/preprocess_audio.py
 ```
 
-**2. Evaluate Word Error Rate (WER):**
+Evaluate Word Error Rate (WER) against the raw or preprocessed audio:
+
 ```powershell
-# Compare raw audio baseline
+# Evaluate raw audio
 python src/evaluate_wer.py --mode raw
 
-# Evaluate cleaned/preprocessed audio
+# Evaluate preprocessed audio
 python src/evaluate_wer.py --mode clean
 ```
 
-### Day 5 WER Results (13 clips)
-| Mode | `prop_decrease` | Overall WER | Output File |
-| :--- | :--- | :--- | :--- |
-| Raw Baseline | N/A | 76.92% | `results/baseline_wer.json` |
-| Clean (initial) | `1.0` | 89.74% | `results/day5_wer.json` |
-| Clean (tuned) | `0.5` | 76.92% | `results/day5_wer.json` |
-| Clean (final) | `0.25` | **75.64%** | `results/day5_wer.json` |
+Evaluation output is written under `results/`.
 
-## Receipt / Image Pipeline
+## Receipt Pipeline
 
-### Setup
-Create or activate a virtual environment, then install the project dependencies:
+The Receipt Pipeline accepts `.jpg`, `.jpeg`, and `.png` files and runs ingestion, optional preprocessing, and receipt-field extraction.
+
+Run the pipeline with preprocessing enabled:
 
 ```powershell
-python -m venv venv
-.\\venv\\Scripts\\Activate.ps1
-python -m pip install -r requirements.txt
-```
-
-Run Receipt Pipeline commands from the repository root. The pipeline accepts `.jpg`, `.jpeg`, and `.png` files.
-
-### Usage
-
-Run with the default image preprocessing:
-
-```powershell
-python src/pipeline.py --input data/raw/receipt.jpg --preprocess true
+python src/pipeline.py --input path\to\receipt.jpg --preprocess true
 ```
 
 Run receipt extraction without preprocessing:
 
 ```powershell
-python src/pipeline.py --input data/raw/receipt.jpg --preprocess false
+python src/pipeline.py --input path\to\receipt.jpg --preprocess false
 ```
 
-Corrupt, empty, unsupported, or unreadable inputs are rejected with an error and do not produce a traceback.
+The pipeline rejects missing, empty, unsupported, unreadable, and invalid image inputs with a concise error message.
+
+## Testing
+
+Run the test suite from the repository root:
+
+```powershell
+python -m pytest -v
+```
