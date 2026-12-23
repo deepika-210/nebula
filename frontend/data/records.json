@@ -1,0 +1,490 @@
+[
+  {
+    "id": "rec_1798060099921_88ca6e7b",
+    "fileName": "test_50mb_compressed.pdf",
+    "mimeType": "application/pdf",
+    "fileSize": 15204352,
+    "sizeLabel": "14.5 MB",
+    "category": "Documents",
+    "contentType": "Document / PDF",
+    "pipelineType": "Document Parser + OCR",
+    "detectedType": "document",
+    "isDocumentOrReceipt": true,
+    "merchant": null,
+    "date": null,
+    "billNo": null,
+    "currency": null,
+    "lineItems": [],
+    "subtotal": null,
+    "tax": null,
+    "total": null,
+    "detectedIssues": [],
+    "summary": "Compressed from 50 MB to 14.5 MB (-71%) and saved.",
+    "qualityNotes": null,
+    "accuracy": null,
+    "processingTime": 1.2,
+    "status": "Completed",
+    "availability": "Compressed",
+    "compressedNote": "Compressed from 50 MB",
+    "originalImageUrl": null,
+    "enhancedImageUrl": null,
+    "enhancedBy": null,
+    "audioUrl": null,
+    "durationSeconds": null,
+    "transcript": null,
+    "segments": [],
+    "entities": null,
+    "language": null,
+    "speakersCount": null,
+    "waveformPeaks": [],
+    "extractedJson": {
+      "file": "test_50mb_compressed.pdf",
+      "original_file": "test_50mb.pdf",
+      "original_size_mb": 50,
+      "compressed_size_mb": 14.5,
+      "reduction_percent": 71
+    },
+    "createdAt": "2026-12-23T21:08:19.922Z"
+  },
+  {
+    "id": "rec_1798055878651_eb2a426c",
+    "fileName": "test_receipt_audio.wav",
+    "mimeType": "audio/wav",
+    "fileSize": 629896,
+    "sizeLabel": "0.6 MB",
+    "category": "Audio",
+    "contentType": "Audio / WAV",
+    "pipelineType": "Librosa + Faster-Whisper",
+    "detectedType": "audio",
+    "isDocumentOrReceipt": false,
+    "merchant": null,
+    "date": null,
+    "billNo": null,
+    "currency": null,
+    "lineItems": [],
+    "subtotal": null,
+    "tax": null,
+    "total": null,
+    "detectedIssues": [
+      "Python audio/PDF pipeline pending"
+    ],
+    "summary": "test_receipt_audio.wav (0.6 MB) queued from Local Upload via Librosa + Faster-Whisper. Connect the Python backend to run full audio processing.",
+    "qualityNotes": "Metadata stored persistently in frontend/data/records.json.",
+    "accuracy": null,
+    "processingTime": 0.4,
+    "status": "Completed",
+    "availability": "Metadata Saved",
+    "originalImageUrl": null,
+    "enhancedImageUrl": null,
+    "enhancedBy": null,
+    "extractedJson": {
+      "file": "test_receipt_audio.wav",
+      "source": "Local Upload",
+      "pipeline": "Librosa + Faster-Whisper",
+      "size": "0.6 MB",
+      "mime_type": "audio/wav",
+      "status": "SAVED_PENDING_PYTHON_API"
+    },
+    "createdAt": "2026-12-23T19:57:58.652Z"
+  },
+  {
+    "id": "rec_1798055803323_a0d3050f",
+    "fileName": "Gemini_Generated_Image_e67a66fc987daadb.png",
+    "mimeType": "image/jpeg",
+    "fileSize": 7447279,
+    "sizeLabel": "7.1 MB",
+    "category": "Images",
+    "contentType": "Image / PNG",
+    "pipelineType": "Gemini Vision + Canvas Enhance",
+    "detectedType": "receipt",
+    "isDocumentOrReceipt": true,
+    "merchant": "Registe Printeed Inc.",
+    "date": null,
+    "billNo": null,
+    "currency": "$",
+    "lineItems": [
+      {
+        "item": "Nrenen & Tauche",
+        "qty": 1,
+        "price": 2.95,
+        "confidence": 75
+      },
+      {
+        "item": "Grec Cheese Crashers Lfli",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 70
+      },
+      {
+        "item": "Drnier IEMENTIPEN",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 65
+      },
+      {
+        "item": "POZ CIBESE",
+        "qty": 1,
+        "price": 1.95,
+        "confidence": 75
+      },
+      {
+        "item": "Quardif & 12E GAME",
+        "qty": 1,
+        "price": 4.9,
+        "confidence": 60
+      },
+      {
+        "item": "RECIPE ME",
+        "qty": 1,
+        "price": 0.9,
+        "confidence": 70
+      }
+    ],
+    "subtotal": null,
+    "tax": null,
+    "total": 7.98,
+    "detectedIssues": [
+      "Receipt is heavily crumpled and folded, causing some text distortion and blurriness.",
+      "Some text is partially illegible or nonsensical due to printing artifacts and damage."
+    ],
+    "summary": "A crumpled paper receipt from Registe Printeed Inc. with several illegible or garbled line items totaling $7.98.",
+    "qualityNotes": "Lighting is somewhat dim, receipt is crumpled on a wooden surface, overall sharpness is low due to creases and slight blur.",
+    "accuracy": 75,
+    "processingTime": 6.38,
+    "status": "Completed",
+    "availability": "75% conf",
+    "originalImageUrl": "/api/uploads/rec_1798055803323_a0d3050f_original.jpg",
+    "enhancedImageUrl": null,
+    "enhancedBy": null,
+    "extractedJson": {
+      "source": "Local Upload",
+      "model": "gemini-3.5-flash-lite",
+      "enhancedBy": "canvas",
+      "enhanceModel": null,
+      "enhanceFallbackReason": "gemini-3.1-flash-lite-image (429): You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content input tokens per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 12h3m23.809825367s.",
+      "compressedSizeKB": 204,
+      "isDocumentOrReceipt": true,
+      "detectedType": "receipt",
+      "merchant": "Registe Printeed Inc.",
+      "date": null,
+      "time": null,
+      "billNo": null,
+      "currency": "$",
+      "lineItems": [
+        {
+          "item": "Nrenen & Tauche",
+          "qty": 1,
+          "price": 2.95,
+          "confidence": 75
+        },
+        {
+          "item": "Grec Cheese Crashers Lfli",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 70
+        },
+        {
+          "item": "Drnier IEMENTIPEN",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 65
+        },
+        {
+          "item": "POZ CIBESE",
+          "qty": 1,
+          "price": 1.95,
+          "confidence": 75
+        },
+        {
+          "item": "Quardif & 12E GAME",
+          "qty": 1,
+          "price": 4.9,
+          "confidence": 60
+        },
+        {
+          "item": "RECIPE ME",
+          "qty": 1,
+          "price": 0.9,
+          "confidence": 70
+        }
+      ],
+      "subtotal": null,
+      "tax": null,
+      "total": 7.98,
+      "mathCheckPassed": null,
+      "detectedIssues": [
+        "Receipt is heavily crumpled and folded, causing some text distortion and blurriness.",
+        "Some text is partially illegible or nonsensical due to printing artifacts and damage."
+      ],
+      "qualityNotes": "Lighting is somewhat dim, receipt is crumpled on a wooden surface, overall sharpness is low due to creases and slight blur.",
+      "summary": "A crumpled paper receipt from Registe Printeed Inc. with several illegible or garbled line items totaling $7.98.",
+      "accuracy": 75
+    },
+    "createdAt": "2026-12-23T19:56:43.330Z"
+  },
+  {
+    "id": "rec_1798055399734_5d7e30c8",
+    "fileName": "Gemini_Generated_Image_e67a66fc987daadb.png",
+    "mimeType": "image/jpeg",
+    "fileSize": 7447279,
+    "sizeLabel": "7.1 MB",
+    "category": "Images",
+    "contentType": "Image / PNG",
+    "pipelineType": "Gemini Vision + Canvas Enhance",
+    "detectedType": "receipt",
+    "isDocumentOrReceipt": true,
+    "merchant": "Registe Printeed Inc.",
+    "date": null,
+    "billNo": null,
+    "currency": "$",
+    "lineItems": [
+      {
+        "item": "Wraner & Tauche",
+        "qty": 1,
+        "price": 2.95,
+        "confidence": 70
+      },
+      {
+        "item": "Gree Cheese Crushers Fit",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 75
+      },
+      {
+        "item": "Drrier IEMERIPED",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 60
+      },
+      {
+        "item": "PBZ CIBESE",
+        "qty": 1,
+        "price": 1.95,
+        "confidence": 70
+      },
+      {
+        "item": "Quardif & 12-E CAME RECIPER MIE",
+        "qty": 1,
+        "price": 4.9,
+        "confidence": 65
+      },
+      {
+        "item": "CHATEI # 12TEOOGGKET",
+        "qty": 1,
+        "price": 0.9,
+        "confidence": 65
+      }
+    ],
+    "subtotal": null,
+    "tax": null,
+    "total": 7.39,
+    "detectedIssues": [
+      "Text is slightly blurry and warped due to crumpled paper",
+      "Some characters have OCR artifacts due to poor print quality"
+    ],
+    "summary": "A crumpled paper receipt from Registe Printeed Inc. showing multiple grocery or convenience store items with a total of $7.39.",
+    "qualityNotes": "The receipt is heavily crumpled and lying on a dark wooden surface. Lighting is dim, and portions of the text are difficult to read.",
+    "accuracy": 70,
+    "processingTime": 5.02,
+    "status": "Completed",
+    "availability": "70% conf",
+    "originalImageUrl": "/api/uploads/rec_1798055399734_5d7e30c8_original.jpg",
+    "enhancedImageUrl": null,
+    "enhancedBy": null,
+    "extractedJson": {
+      "source": "Local Upload",
+      "model": "gemini-3.5-flash-lite",
+      "enhancedBy": "canvas",
+      "enhanceModel": null,
+      "enhanceFallbackReason": "gemini-3.1-flash-lite-image (429): You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content input tokens per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content requests per minute limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-flash-lite-image, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 12h10m5.5839975s.",
+      "compressedSizeKB": 204,
+      "isDocumentOrReceipt": true,
+      "detectedType": "receipt",
+      "merchant": "Registe Printeed Inc.",
+      "date": null,
+      "time": null,
+      "billNo": null,
+      "currency": "$",
+      "lineItems": [
+        {
+          "item": "Wraner & Tauche",
+          "qty": 1,
+          "price": 2.95,
+          "confidence": 70
+        },
+        {
+          "item": "Gree Cheese Crushers Fit",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 75
+        },
+        {
+          "item": "Drrier IEMERIPED",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 60
+        },
+        {
+          "item": "PBZ CIBESE",
+          "qty": 1,
+          "price": 1.95,
+          "confidence": 70
+        },
+        {
+          "item": "Quardif & 12-E CAME RECIPER MIE",
+          "qty": 1,
+          "price": 4.9,
+          "confidence": 65
+        },
+        {
+          "item": "CHATEI # 12TEOOGGKET",
+          "qty": 1,
+          "price": 0.9,
+          "confidence": 65
+        }
+      ],
+      "subtotal": null,
+      "tax": null,
+      "total": 7.39,
+      "mathCheckPassed": null,
+      "detectedIssues": [
+        "Text is slightly blurry and warped due to crumpled paper",
+        "Some characters have OCR artifacts due to poor print quality"
+      ],
+      "qualityNotes": "The receipt is heavily crumpled and lying on a dark wooden surface. Lighting is dim, and portions of the text are difficult to read.",
+      "summary": "A crumpled paper receipt from Registe Printeed Inc. showing multiple grocery or convenience store items with a total of $7.39.",
+      "accuracy": 70
+    },
+    "createdAt": "2026-12-23T19:49:59.740Z"
+  },
+  {
+    "id": "rec_1798054859440_8f431867",
+    "fileName": "Gemini_Generated_Image_e67a66fc987daadb.png",
+    "mimeType": "image/png",
+    "fileSize": 7447279,
+    "sizeLabel": "7.1 MB",
+    "category": "Images",
+    "contentType": "Image / PNG",
+    "pipelineType": "Gemini Vision + Canvas Enhance",
+    "detectedType": "receipt",
+    "isDocumentOrReceipt": true,
+    "merchant": "Registe Printeed Inc.",
+    "date": null,
+    "billNo": null,
+    "currency": "$",
+    "lineItems": [
+      {
+        "item": "Nraner & Tauche",
+        "qty": 1,
+        "price": 2.95,
+        "confidence": 70
+      },
+      {
+        "item": "Gree Cheese Creshers Lifli",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 65
+      },
+      {
+        "item": "Drnier TEMERTPED",
+        "qty": 1,
+        "price": 0.95,
+        "confidence": 60
+      },
+      {
+        "item": "PBZ CIRESE",
+        "qty": 1,
+        "price": 1.95,
+        "confidence": 70
+      },
+      {
+        "item": "Quardif & 112E CAME",
+        "qty": 1,
+        "price": 4.9,
+        "confidence": 50
+      },
+      {
+        "item": "RECIPER MIE",
+        "qty": 1,
+        "price": 0.9,
+        "confidence": 60
+      }
+    ],
+    "subtotal": null,
+    "tax": null,
+    "total": 7.98,
+    "detectedIssues": [
+      "Crumpled folds",
+      "Low contrast",
+      "Blurry text"
+    ],
+    "summary": "A crumpled paper receipt showing partially legible line items and a total of $7.98.",
+    "qualityNotes": "The receipt is heavily crumpled and photographed under dim lighting on a dark wooden surface, causing significant blur and unreadable text in several areas.",
+    "accuracy": 65,
+    "processingTime": 8.19,
+    "status": "Completed",
+    "availability": "65% conf",
+    "originalImageUrl": "/api/uploads/rec_1798054859440_8f431867_original.png",
+    "enhancedImageUrl": null,
+    "extractedJson": {
+      "source": "Local Upload",
+      "model": "gemini-3.5-flash-lite",
+      "isDocumentOrReceipt": true,
+      "detectedType": "receipt",
+      "merchant": "Registe Printeed Inc.",
+      "date": null,
+      "billNo": null,
+      "currency": "$",
+      "lineItems": [
+        {
+          "item": "Nraner & Tauche",
+          "qty": 1,
+          "price": 2.95,
+          "confidence": 70
+        },
+        {
+          "item": "Gree Cheese Creshers Lifli",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 65
+        },
+        {
+          "item": "Drnier TEMERTPED",
+          "qty": 1,
+          "price": 0.95,
+          "confidence": 60
+        },
+        {
+          "item": "PBZ CIRESE",
+          "qty": 1,
+          "price": 1.95,
+          "confidence": 70
+        },
+        {
+          "item": "Quardif & 112E CAME",
+          "qty": 1,
+          "price": 4.9,
+          "confidence": 50
+        },
+        {
+          "item": "RECIPER MIE",
+          "qty": 1,
+          "price": 0.9,
+          "confidence": 60
+        }
+      ],
+      "subtotal": null,
+      "tax": null,
+      "total": 7.98,
+      "detectedIssues": [
+        "Crumpled folds",
+        "Low contrast",
+        "Blurry text"
+      ],
+      "qualityNotes": "The receipt is heavily crumpled and photographed under dim lighting on a dark wooden surface, causing significant blur and unreadable text in several areas.",
+      "summary": "A crumpled paper receipt showing partially legible line items and a total of $7.98.",
+      "accuracy": 65
+    },
+    "createdAt": "2026-12-23T19:40:59.473Z"
+  }
+]

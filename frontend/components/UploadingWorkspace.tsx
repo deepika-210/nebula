@@ -1,0 +1,1882 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  Archive,
+  BarChart3,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  ClipboardPaste,
+  Clock,
+  CloudUpload,
+  Download,
+  FileAudio,
+  FileSpreadsheet,
+  FileText,
+  Files,
+  FlaskConical,
+  HardDrive,
+  Info,
+  Loader2,
+  Mic,
+  ReceiptText,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Target,
+  Trash2,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  buildOversizedInfo,
+  DEFAULT_OVERSIZED_DEMO,
+  EXTRACTION_PROFILE_CONFIGS,
+  formatBytesToMB,
+  type DriveSampleFile,
+  type ExtractionProfileId,
+  type FilterCategory,
+  type OversizedFileInfo,
+} from "@/lib/workspaceData";
+import type { DbRecord, WorkspaceKpis } from "@/lib/recordTypes";
+import { CompressionModal } from "./CompressionModal";
+import { RecordDetailModal } from "./RecordDetailModal";
+import { CameraModal } from "./CameraModal";
+import { AudioRecorderModal } from "./AudioRecorderModal";
+import { GoogleDriveModal } from "./GoogleDriveModal";
+import { useUploadedFiles } from "./UploadedFilesProvider";
+import { compressImageForUpload } from "@/lib/imageEnhancer";
+import { decodeAudioWaveform } from "@/lib/audioUtils";
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Could not read file as data URL."));
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("File read failed."));
+    reader.readAsDataURL(file);
+  });
+}
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const BLOCKED_EXTENSIONS = [".exe", ".bat", ".sh", ".cmd", ".msi", ".scr"];
+
+const PROFILE_ICONS: Record<ExtractionProfileId, typeof Sparkles> = {
+  auto: Sparkles,
+  receipts: ReceiptText,
+  audio: Mic,
+  documents: Files,
+  tables: BarChart3,
+};
+
+interface ToastItem {
+  id: string;
+  tone: "info" | "success" | "error";
+  text: string;
+}
+
+interface ActiveJob {
+  id: string;
+  name: string;
+  sizeLabel: string;
+  pipelineLabel: string;
+  progress: number;
+  step: 0 | 1 | 2;
+  statusLabel: string;
+}
+
+const FILTER_TABS: FilterCategory[] = [
+  "All",
+  "Images",
+  "Audio",
+  "Documents",
+  "Failed",
+];
+
+function getStatusBadgeClass(status: DbRecord["status"]) {
+  if (status === "Completed") {
+    return "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300";
+  }
+  return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300";
+}
+
+function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategory, "All"> {
+  const lower = fileName.toLowerCase();
+  if (
+    mimeType.startsWith("image/") ||
+    /\.(jpg|jpeg|png|webp|heic|tiff|bmp|gif)$/.test(lower)
+  ) {
+    return "Images";
+  }
+  if (
+    mimeType.startsWith("audio/") ||
+    /\.(wav|mp3|m4a|flac|ogg|webm)$/.test(lower)
+  ) {
+    return "Audio";
+  }
+  if (BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext))) return "Failed";
+  return "Documents";
+}
+
+export function UploadingWorkspace() {
+  const router = useRouter();
+  const { saveImageFile, removePreview } = useUploadedFiles();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const presetsRef = useRef<HTMLDivElement>(null);
+  const idCounterRef = useRef(1);
+
+  const [selectedProfile, setSelectedProfile] =
+    useState<ExtractionProfileId>("auto");
+  const [isDragging, setIsDragging] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [notice, setNotice] = useState<ToastItem | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const [jobs, setJobs] = useState<ActiveJob[]>([]);
+  const [records, setRecords] = useState<DbRecord[]>([]);
+  const [kpis, setKpis] = useState<WorkspaceKpis>({
+    totalProcessed: 0,
+    avgProcessingTime: null,
+    overallAccuracy: null,
+  });
+  const [isLoadingRecords, setIsLoadingRecords] = useState(true);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeFilter, setActiveFilter] = useState<FilterCategory>("All");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [pageSize, setPageSize] = useState(10);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
+  const [driveOpen, setDriveOpen] = useState(false);
+
+  const [compressionOpen, setCompressionOpen] = useState(false);
+  const [oversizedFile, setOversizedFile] = useState<OversizedFileInfo | null>(
+    null
+  );
+
+  const [jsonRecord, setJsonRecord] = useState<DbRecord | null>(null);
+
+  const activeProfileConfig = useMemo(
+    () =>
+      EXTRACTION_PROFILE_CONFIGS.find((p) => p.id === selectedProfile) ??
+      EXTRACTION_PROFILE_CONFIGS[0],
+    [selectedProfile]
+  );
+
+  const nextId = useCallback((prefix: string) => {
+    idCounterRef.current += 1;
+    return `${prefix}-${Date.now()}-${idCounterRef.current}`;
+  }, []);
+
+  const pushToast = useCallback(
+    (tone: ToastItem["tone"], text: string) => {
+      const id = nextId("toast");
+      const item: ToastItem = { id, tone, text };
+      setNotice(item);
+      setToasts((prev) => [item, ...prev].slice(0, 3));
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    [nextId]
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Load real persisted records and KPIs strictly from GET /api/records
+  useEffect(() => {
+    let active = true;
+
+    async function fetchInitial() {
+      try {
+        const res = await fetch("/api/records", { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to fetch saved records.");
+        const data = (await res.json()) as {
+          records: DbRecord[];
+          kpis: WorkspaceKpis;
+        };
+        if (!active) return;
+        setRecords(Array.isArray(data.records) ? data.records : []);
+        if (data.kpis) setKpis(data.kpis);
+      } catch {
+        if (active) {
+          pushToast("error", "Could not load saved records from database.");
+        }
+      } finally {
+        if (active) setIsLoadingRecords(false);
+      }
+    }
+
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
+  }, [pushToast]);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        presetsRef.current &&
+        !presetsRef.current.contains(event.target as Node)
+      ) {
+        setPresetsOpen(false);
+      }
+    }
+    if (presetsOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [presetsOpen]);
+
+  const persistRecord = useCallback(
+    async (payload: Record<string, unknown>): Promise<DbRecord | null> => {
+      const res = await fetch("/api/records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(errBody.error || "Failed to save record.");
+      }
+      const data = (await res.json()) as {
+        record: DbRecord;
+        kpis: WorkspaceKpis;
+      };
+      setRecords((prev) => [data.record, ...prev]);
+      if (data.kpis) setKpis(data.kpis);
+      setCurrentPage(1);
+      return data.record;
+    },
+    []
+  );
+
+  const updateJob = useCallback((jobId: string, patch: Partial<ActiveJob>) => {
+    setJobs((prev) =>
+      prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j))
+    );
+  }, []);
+
+  const removeJob = useCallback((jobId: string) => {
+    setJobs((prev) => prev.filter((j) => j.id !== jobId));
+  }, []);
+
+  const recordBlockedFile = useCallback(
+    async (fileName: string, fileSize: number, reason?: string) => {
+      const securityReason =
+        reason || "Unsupported/executable MIME type blocked";
+      const sizeLabel = `${Math.max(0.1, formatBytesToMB(fileSize))} MB`;
+      try {
+        await persistRecord({
+          fileName,
+          mimeType: "application/x-msdownload",
+          fileSize,
+          sizeLabel,
+          category: "Failed",
+          contentType: "Executable / Blocked",
+          pipelineType: "Ingest Guardrail (src/ingest.py)",
+          detectedType: "blocked",
+          isDocumentOrReceipt: false,
+          summary: `Upload rejected by ingest guardrails: ${securityReason}.`,
+          detectedIssues: [securityReason],
+          accuracy: null,
+          processingTime: 0,
+          status: "Failed",
+          availability: securityReason,
+          extractedJson: {
+            file: fileName,
+            status: "REJECTED",
+            guardrail: "src/ingest.py",
+            reason: securityReason,
+            timestamp: new Date().toISOString(),
+          },
+        });
+        pushToast(
+          "error",
+          `Blocked "${fileName}": ${securityReason}. Saved under Failed tab.`
+        );
+      } catch (err) {
+        pushToast(
+          "error",
+          err instanceof Error ? err.message : "Failed to log blocked file."
+        );
+      }
+    },
+    [persistRecord, pushToast]
+  );
+
+  const handleSelectedFile = useCallback(
+    async (file: File, sourceLabel?: string) => {
+      const lower = file.name.toLowerCase();
+      const isBlocked =
+        BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
+        file.type === "application/x-msdownload";
+
+      if (isBlocked) {
+        await recordBlockedFile(
+          file.name,
+          file.size,
+          "Unsupported/executable MIME type blocked"
+        );
+        return;
+      }
+
+      if (file.size > MAX_FILE_BYTES) {
+        setOversizedFile(buildOversizedInfo(file));
+        setCompressionOpen(true);
+        return;
+      }
+
+      const category = getFileCategory(file.name, file.type);
+      const sizeLabel = `${Math.max(0.1, formatBytesToMB(file.size))} MB`;
+      const jobId = nextId("job");
+
+      // REAL IMAGE FLOW: Client Resize/Compress -> Parallel /api/analyze (OCR + Nano Banana) -> DB -> /compare?id=<id>
+      if (category === "Images") {
+        saveImageFile(file);
+        setJobs((prev) => [
+          {
+            id: jobId,
+            name: file.name,
+            sizeLabel,
+            pipelineLabel: "Gemini 3.5 Flash-Lite + Nano Banana",
+            progress: 14,
+            step: 0,
+            statusLabel: "Compressing & resizing image (max 1600px)...",
+          },
+          ...prev,
+        ]);
+
+        try {
+          const compressed = await compressImageForUpload(file, 1600, 0.85);
+          const compressedKB = Math.max(1, Math.round(compressed.byteSize / 1024));
+          updateJob(jobId, {
+            progress: 48,
+            step: 1,
+            statusLabel: `Extracting OCR & restoring (${compressedKB} KB)...`,
+          });
+
+          const analyzeRes = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              imageDataUrl: compressed.dataUrl,
+              mimeType: compressed.mimeType,
+              fileName: file.name,
+            }),
+          });
+
+          const analyzeBody = (await analyzeRes.json().catch(() => ({}))) as {
+            error?: string;
+            processingTime?: number;
+            model?: string;
+            enhancedImageUrl?: string | null;
+            enhancedBy?: "nano_banana" | "canvas" | null;
+            enhanceModel?: string | null;
+            enhanceFallbackReason?: string | null;
+            analysis?: {
+              isDocumentOrReceipt: boolean;
+              detectedType: DbRecord["detectedType"];
+              merchant: string | null;
+              date: string | null;
+              time?: string | null;
+              billNo: string | null;
+              currency: string | null;
+              lineItems: DbRecord["lineItems"];
+              subtotal: number | null;
+              tax: number | null;
+              total: number | null;
+              mathCheckPassed?: boolean | null;
+              detectedIssues: string[];
+              qualityNotes: string;
+              summary: string;
+              accuracy: number;
+            };
+          };
+
+          if (!analyzeRes.ok || !analyzeBody.analysis) {
+            throw new Error(
+              analyzeBody.error ||
+                `Gemini Vision failed (${analyzeRes.status}).`
+            );
+          }
+
+          const a = analyzeBody.analysis;
+          const enhancedBy = analyzeBody.enhancedBy ?? "canvas";
+          updateJob(jobId, {
+            progress: 86,
+            step: 2,
+            statusLabel: "Saving extraction to database...",
+          });
+
+          const saved = await persistRecord({
+            fileName: file.name,
+            mimeType: compressed.mimeType,
+            fileSize: file.size,
+            sizeLabel,
+            category: "Images",
+            pipelineType:
+              enhancedBy === "nano_banana"
+                ? "Gemini Vision + Nano Banana"
+                : "Gemini Vision + Canvas Enhance",
+            detectedType: a.detectedType,
+            isDocumentOrReceipt: a.isDocumentOrReceipt,
+            merchant: a.merchant,
+            date: a.date,
+            billNo: a.billNo,
+            currency: a.currency,
+            lineItems: a.lineItems,
+            subtotal: a.subtotal,
+            tax: a.tax,
+            total: a.total,
+            detectedIssues: a.detectedIssues,
+            summary: a.summary,
+            qualityNotes: a.qualityNotes,
+            accuracy: a.accuracy,
+            processingTime: analyzeBody.processingTime ?? 1.8,
+            status: "Completed",
+            availability: a.isDocumentOrReceipt
+              ? `${a.accuracy}% conf`
+              : a.detectedType === "photo_or_person"
+                ? "Non-Receipt Photo"
+                : "General Image",
+            originalImageUrl: compressed.dataUrl,
+            enhancedImageUrl: analyzeBody.enhancedImageUrl ?? null,
+            enhancedBy,
+            extractedJson: {
+              source: sourceLabel ?? "Local Upload",
+              model: analyzeBody.model ?? "gemini-3.5-flash-lite",
+              enhancedBy,
+              enhanceModel: analyzeBody.enhanceModel ?? null,
+              enhanceFallbackReason: analyzeBody.enhanceFallbackReason ?? null,
+              compressedSizeKB: compressedKB,
+              ...a,
+            },
+          });
+
+          removeJob(jobId);
+          if (saved) {
+            pushToast(
+              "success",
+              `Analyzed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+            );
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+        } catch (err) {
+          removeJob(jobId);
+          pushToast(
+            "error",
+            err instanceof Error
+              ? err.message
+              : "Image analysis failed. Please try again."
+          );
+        }
+        return;
+      }
+
+      // REAL AUDIO FLOW: Decode real waveform -> POST /api/analyze-audio -> DB -> /compare?id=<id>
+      if (category === "Audio") {
+        const ext = file.name.split(".").pop()?.toUpperCase() || "AUDIO";
+        setJobs((prev) => [
+          {
+            id: jobId,
+            name: file.name,
+            sizeLabel,
+            pipelineLabel: "Gemini 3.5 Flash-Lite Audio",
+            progress: 18,
+            step: 0,
+            statusLabel: "Reading audio & decoding waveform...",
+          },
+          ...prev,
+        ]);
+
+        try {
+          const [audioDataUrl, rawBuffer] = await Promise.all([
+            readFileAsDataUrl(file),
+            file.arrayBuffer(),
+          ]);
+
+          let durationSeconds: number | null = null;
+          let waveformPeaks: number[] = [];
+          try {
+            const decoded = await decodeAudioWaveform(rawBuffer, 72);
+            durationSeconds = decoded.durationSeconds;
+            waveformPeaks = decoded.peaks;
+          } catch {
+            // Browser couldn't decode codec for waveform preview; transcription still proceeds
+          }
+
+          updateJob(jobId, {
+            progress: 52,
+            step: 1,
+            statusLabel: "Transcribing speech & extracting entities...",
+          });
+
+          const analyzeRes = await fetch("/api/analyze-audio", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              audioDataUrl,
+              mimeType: file.type || "audio/wav",
+              fileName: file.name,
+            }),
+          });
+
+          const analyzeBody = (await analyzeRes.json().catch(() => ({}))) as {
+            error?: string;
+            processingTime?: number;
+            model?: string;
+            analysis?: {
+              transcript: string;
+              segments: DbRecord["segments"];
+              entities: DbRecord["entities"];
+              language: string | null;
+              speakersCount: number;
+              summary: string;
+              detectedIssues: string[];
+              accuracy: number;
+            };
+          };
+
+          if (!analyzeRes.ok || !analyzeBody.analysis) {
+            throw new Error(
+              analyzeBody.error ||
+                `Audio transcription failed (${analyzeRes.status}).`
+            );
+          }
+
+          const a = analyzeBody.analysis;
+          updateJob(jobId, {
+            progress: 86,
+            step: 2,
+            statusLabel: "Saving transcript & audio to database...",
+          });
+
+          const saved = await persistRecord({
+            fileName: file.name,
+            mimeType: file.type || "audio/wav",
+            fileSize: file.size,
+            sizeLabel,
+            category: "Audio",
+            contentType: `Audio / ${ext}`,
+            pipelineType: "Gemini 3.5 Flash-Lite Audio",
+            detectedType: "audio",
+            isDocumentOrReceipt: false,
+            summary: a.summary,
+            detectedIssues: a.detectedIssues,
+            accuracy: a.accuracy,
+            processingTime: analyzeBody.processingTime ?? 1.8,
+            status: "Completed",
+            availability: `${a.accuracy}% conf`,
+            audioUrl: audioDataUrl,
+            durationSeconds,
+            waveformPeaks,
+            transcript: a.transcript,
+            segments: a.segments,
+            entities: a.entities,
+            language: a.language,
+            speakersCount: a.speakersCount,
+            extractedJson: {
+              source: sourceLabel ?? "Local Upload",
+              model: analyzeBody.model ?? "gemini-3.5-flash-lite",
+              durationSeconds,
+              ...a,
+            },
+          });
+
+          removeJob(jobId);
+          if (saved) {
+            pushToast(
+              "success",
+              `Transcribed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+            );
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+        } catch (err) {
+          removeJob(jobId);
+          pushToast(
+            "error",
+            err instanceof Error
+              ? err.message
+              : "Audio transcription failed. Please try again."
+          );
+        }
+        return;
+      }
+
+      // Non-image, non-audio files (PDF / CSV): persist metadata & open /compare?id=...
+      const isCsv = lower.endsWith(".csv") || lower.endsWith(".tsv");
+      const ext = file.name.split(".").pop()?.toUpperCase() || "FILE";
+      const detectedType = isCsv ? "csv" : "document";
+      const pipelineType = isCsv
+        ? "Schema Validator & Table Parser"
+        : "Document Parser + OCR";
+
+      setJobs((prev) => [
+        {
+          id: jobId,
+          name: file.name,
+          sizeLabel,
+          pipelineLabel: pipelineType,
+          progress: 45,
+          step: 1,
+          statusLabel: "Saving file metadata to database...",
+        },
+        ...prev,
+      ]);
+
+      try {
+        const saved = await persistRecord({
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          fileSize: file.size,
+          sizeLabel,
+          category,
+          contentType: `${isCsv ? "Table" : "Document"} / ${ext}`,
+          pipelineType,
+          detectedType,
+          isDocumentOrReceipt: true,
+          summary: `${file.name} (${sizeLabel}) queued from ${sourceLabel ?? "Local Upload"} via ${pipelineType}. Connect the Python backend to run full ${category.toLowerCase()} processing.`,
+          qualityNotes: "Metadata stored persistently in frontend/data/records.json.",
+          detectedIssues: ["Python audio/PDF pipeline pending"],
+          accuracy: null,
+          processingTime: 0.4,
+          status: "Completed",
+          availability: "Metadata Saved",
+          extractedJson: {
+            file: file.name,
+            source: sourceLabel ?? "Local Upload",
+            pipeline: pipelineType,
+            size: sizeLabel,
+            mime_type: file.type || `application/${ext.toLowerCase()}`,
+            status: "SAVED_PENDING_PYTHON_API",
+          },
+        });
+
+        removeJob(jobId);
+        if (saved) {
+          pushToast("success", `Saved "${saved.fileName}" to database.`);
+          router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+        }
+      } catch (err) {
+        removeJob(jobId);
+        pushToast(
+          "error",
+          err instanceof Error ? err.message : "Could not save file record."
+        );
+      }
+    },
+    [
+      nextId,
+      persistRecord,
+      pushToast,
+      recordBlockedFile,
+      removeJob,
+      router,
+      saveImageFile,
+      updateJob,
+    ]
+  );
+
+  // Global window paste listener (Ctrl+V anywhere outside text inputs)
+  useEffect(() => {
+    const handleGlobalPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = Array.from(event.clipboardData?.items ?? []);
+      const imageItem = items.find((item) => item.type.startsWith("image/"));
+
+      if (imageItem) {
+        const blob = imageItem.getAsFile();
+        if (blob) {
+          event.preventDefault();
+          const ext = blob.type.split("/")[1] || "png";
+          const stamp = new Date()
+            .toISOString()
+            .replace(/[:.]/g, "-")
+            .slice(0, 19);
+          const file = new File([blob], `clipboard_image_${stamp}.${ext}`, {
+            type: blob.type,
+          });
+          void handleSelectedFile(file, "Clipboard (Ctrl+V)");
+          return;
+        }
+      }
+
+      const text = event.clipboardData?.getData("text/plain")?.trim();
+      if (text) {
+        event.preventDefault();
+        const blob = new Blob([text], { type: "text/plain" });
+        const stamp = new Date()
+          .toISOString()
+          .replace(/[:.]/g, "-")
+          .slice(0, 19);
+        const file = new File([blob], `clipboard_note_${stamp}.txt`, {
+          type: "text/plain",
+        });
+        void handleSelectedFile(file, "Clipboard (Ctrl+V)");
+      }
+    };
+
+    window.addEventListener("paste", handleGlobalPaste);
+    return () => window.removeEventListener("paste", handleGlobalPaste);
+  }, [handleSelectedFile]);
+
+  const handleClipboardButtonClick = async () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      pushToast(
+        "error",
+        "Clipboard API unavailable in this context. Try pressing Ctrl+V directly."
+      );
+      return;
+    }
+
+    try {
+      if (navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find((t) => t.startsWith("image/"));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const ext = imageType.split("/")[1] || "png";
+            const stamp = new Date()
+              .toISOString()
+              .replace(/[:.]/g, "-")
+              .slice(0, 19);
+            const file = new File([blob], `clipboard_image_${stamp}.${ext}`, {
+              type: imageType,
+            });
+            await handleSelectedFile(file, "Clipboard");
+            return;
+          }
+          if (item.types.includes("text/plain")) {
+            const blob = await item.getType("text/plain");
+            const stamp = new Date()
+              .toISOString()
+              .replace(/[:.]/g, "-")
+              .slice(0, 19);
+            const file = new File([blob], `clipboard_text_${stamp}.txt`, {
+              type: "text/plain",
+            });
+            await handleSelectedFile(file, "Clipboard");
+            return;
+          }
+        }
+      }
+
+      if (navigator.clipboard.readText) {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text) {
+          const blob = new Blob([text], { type: "text/plain" });
+          const stamp = new Date()
+            .toISOString()
+            .replace(/[:.]/g, "-")
+            .slice(0, 19);
+          const file = new File([blob], `clipboard_text_${stamp}.txt`, {
+            type: "text/plain",
+          });
+          await handleSelectedFile(file, "Clipboard");
+          return;
+        }
+      }
+
+      pushToast(
+        "info",
+        "Your clipboard is empty. Copy an image or text first, then press Ctrl+V."
+      );
+    } catch {
+      pushToast(
+        "info",
+        "Clipboard read permission denied. Press Ctrl+V directly anywhere on this page."
+      );
+    }
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length > 0) {
+      void handleSelectedFile(files[0]);
+    }
+    event.target.value = "";
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length > 0) {
+      void handleSelectedFile(files[0]);
+    }
+  };
+
+  const handleDriveImport = async (sample: DriveSampleFile) => {
+    try {
+      const saved = await persistRecord({
+        fileName: sample.name,
+        mimeType:
+          sample.category === "Audio"
+            ? "audio/wav"
+            : sample.detectedType === "csv"
+              ? "text/csv"
+              : "application/pdf",
+        fileSize: 0,
+        sizeLabel: sample.sizeLabel,
+        category: sample.category,
+        contentType: sample.contentType,
+        pipelineType: sample.pipelineType,
+        detectedType: sample.detectedType,
+        isDocumentOrReceipt: sample.category !== "Audio",
+        summary: sample.summary,
+        accuracy: null,
+        processingTime: sample.durationSeconds,
+        status: "Completed",
+        availability: sample.availability,
+        extractedJson: sample.extractedJson,
+      });
+      pushToast("success", `Imported "${saved?.fileName}" from Google Drive.`);
+      if (saved) {
+        router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+      }
+    } catch (err) {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : "Failed to import Drive sample."
+      );
+    }
+  };
+
+  const handleSamplePreset = async (
+    kind: "audio" | "pdf" | "csv" | "blocked"
+  ) => {
+    if (kind === "blocked") {
+      await recordBlockedFile(
+        "untrusted_installer.exe",
+        3.2 * 1024 * 1024,
+        "Unsupported/executable MIME type blocked"
+      );
+      return;
+    }
+
+    const sampleMeta =
+      kind === "audio"
+        ? {
+            fileName: "sample_interview_clip.wav",
+            mimeType: "audio/wav",
+            sizeLabel: "8.3 MB",
+            category: "Audio" as const,
+            contentType: "Audio / WAV",
+            pipelineType: "Librosa + Faster-Whisper",
+            detectedType: "audio" as const,
+            isDocumentOrReceipt: false,
+            summary:
+              "Sample audio clip queued to preview the Audio comparison workspace.",
+            availability: "Sample Audio",
+          }
+        : kind === "pdf"
+          ? {
+              fileName: "sample_invoice_batch.pdf",
+              mimeType: "application/pdf",
+              sizeLabel: "5.6 MB",
+              category: "Documents" as const,
+              contentType: "Document / PDF",
+              pipelineType: "Document Parser + OCR",
+              detectedType: "invoice" as const,
+              isDocumentOrReceipt: true,
+              summary:
+                "Sample multi-page invoice PDF saved to preview the Document comparison view.",
+              availability: "Sample PDF",
+            }
+          : {
+              fileName: "sample_expenses.csv",
+              mimeType: "text/csv",
+              sizeLabel: "0.4 MB",
+              category: "Documents" as const,
+              contentType: "Table / CSV",
+              pipelineType: "Schema Validator & Table Parser",
+              detectedType: "csv" as const,
+              isDocumentOrReceipt: true,
+              summary:
+                "Sample CSV table saved to the persistent workspace database.",
+              availability: "Sample CSV",
+            };
+
+    try {
+      const saved = await persistRecord({
+        ...sampleMeta,
+        fileSize: 0,
+        accuracy: null,
+        processingTime: 0.6,
+        status: "Completed",
+        extractedJson: {
+          sample: true,
+          file: sampleMeta.fileName,
+          note: "Sample non-image record; drop a real image for live Gemini Vision analysis.",
+        },
+      });
+      if (saved) {
+        pushToast("success", `Saved sample "${saved.fileName}".`);
+        router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+      }
+    } catch (err) {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : "Failed to save sample."
+      );
+    }
+  };
+
+  const handleUploadCompressed = async (info: OversizedFileInfo) => {
+    setCompressionOpen(false);
+    try {
+      const saved = await persistRecord({
+        fileName: info.compressedName,
+        mimeType: "application/pdf",
+        fileSize: Math.round(info.compressedSizeMB * 1024 * 1024),
+        sizeLabel: `${info.compressedSizeMB} MB`,
+        category: "Documents",
+        contentType: `Document / ${info.fileType}`,
+        pipelineType: "Document Parser + OCR",
+        detectedType: "document",
+        isDocumentOrReceipt: false,
+        summary: `Compressed metadata recorded (${info.sizeMB} MB → ${info.compressedSizeMB} MB, -${info.reductionPercent}%). No document text extraction was performed.`,
+        compressedNote: `Compressed from ${info.sizeMB} MB`,
+        accuracy: null,
+        processingTime: 0,
+        status: "Completed",
+        availability: "Compressed Only",
+        extractedJson: {
+          status: "compressed_metadata_only",
+          file: info.compressedName,
+          original_file: info.name,
+          original_size_mb: info.sizeMB,
+          compressed_size_mb: info.compressedSizeMB,
+          reduction_percent: info.reductionPercent,
+          extractedItems: [],
+          confidence: 0,
+          rawText: "",
+          errorMessage:
+            "No readable text was extracted because this entry only recorded oversize compression metadata.",
+        },
+      });
+      if (saved) {
+        pushToast(
+          "success",
+          `Compressed "${saved.fileName}" saved to database.`
+        );
+        router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+      }
+    } catch (err) {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : "Failed to save compressed file."
+      );
+    }
+  };
+
+  const handleDeleteRecord = async (record: DbRecord) => {
+    try {
+      const res = await fetch(`/api/records/${encodeURIComponent(record.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to delete record.");
+      const data = (await res.json()) as { kpis?: WorkspaceKpis };
+      removePreview(record.fileName);
+      setRecords((prev) => prev.filter((item) => item.id !== record.id));
+      setSelectedIds((prev) => prev.filter((id) => id !== record.id));
+      if (data.kpis) setKpis(data.kpis);
+      pushToast("info", `Deleted "${record.fileName}" from database.`);
+    } catch (err) {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : "Could not delete record."
+      );
+    }
+  };
+
+  const filteredRecords = useMemo(() => {
+    return records.filter((rec) => {
+      const matchesFilter =
+        activeFilter === "All" || rec.category === activeFilter;
+      const matchesSearch = rec.fileName
+        .toLowerCase()
+        .includes(searchQuery.trim().toLowerCase());
+      return matchesFilter && matchesSearch;
+    });
+  }, [records, activeFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const pageRecords = filteredRecords.slice(startIdx, startIdx + pageSize);
+
+  const allVisibleSelected =
+    pageRecords.length > 0 &&
+    pageRecords.every((r) => selectedIds.includes(r.id));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) =>
+        prev.filter((id) => !pageRecords.some((r) => r.id === id))
+      );
+    } else {
+      const ids = new Set(selectedIds);
+      pageRecords.forEach((r) => ids.add(r.id));
+      setSelectedIds(Array.from(ids));
+    }
+  };
+
+  const toggleRow = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleExportCsv = () => {
+    const header = [
+      "Name",
+      "Content Type",
+      "Detected Type",
+      "Merchant",
+      "Total",
+      "Status",
+      "Size",
+    ];
+    const rows = filteredRecords.map((r) => [
+      r.fileName,
+      r.contentType,
+      r.detectedType,
+      r.merchant ?? "",
+      r.total !== null ? String(r.total) : "",
+      r.status,
+      r.sizeLabel,
+    ]);
+    const csv = [header, ...rows]
+      .map((line) =>
+        line.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")
+      )
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "scanandspeak_records_export.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    pushToast("success", `Exported ${filteredRecords.length} rows to CSV.`);
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
+      {/* Floating Toast Stack */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed top-20 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`flex items-start justify-between gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md transition-all ${
+                toast.tone === "error"
+                  ? "border-rose-200 bg-rose-50/95 text-rose-800 dark:border-rose-500/40 dark:bg-rose-950/90 dark:text-rose-200"
+                  : toast.tone === "success"
+                    ? "border-emerald-200 bg-emerald-50/95 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/90 dark:text-emerald-200"
+                    : "border-blue-200 bg-white/95 text-slate-800 dark:border-blue-500/40 dark:bg-slate-900/95 dark:text-slate-100"
+              }`}
+            >
+              <span className="flex items-start gap-2 leading-relaxed">
+                {toast.tone === "error" ? (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                ) : toast.tone === "success" ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                )}
+                {toast.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+                className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Page Header */}
+      <div>
+        <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+          <CloudUpload className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+          Uploading &amp; Data Workspace
+        </h1>
+        <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+          Upload any receipt, document, or image for real-time Gemini Vision
+          analysis with persistent local database storage.
+        </p>
+      </div>
+
+      {/* Inline Notice Banner */}
+      {notice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium sm:text-sm ${
+            notice.tone === "error"
+              ? "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200"
+              : notice.tone === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+                : "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {notice.tone === "error" ? (
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+            ) : notice.tone === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <Info className="h-4 w-4 shrink-0" />
+            )}
+            {notice.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss banner"
+            className="rounded-md p-1 opacity-70 hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* KPI Strip — strictly computed from persistent database */}
+      <section
+        aria-label="Workspace Key Metrics"
+        className="focus-group grid grid-cols-1 gap-4 sm:grid-cols-3"
+      >
+        <div className="nebula-card-grid flex items-center gap-4 rounded-2xl border border-slate-200/90 px-5 py-4 dark:border-slate-700/80">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-400">
+            <FileText className="h-6 w-6" />
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              Total Files Processed
+            </p>
+            <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {isLoadingRecords ? "…" : kpis.totalProcessed}
+            </p>
+          </div>
+        </div>
+
+        <div className="nebula-card-grid flex items-center gap-4 rounded-2xl border border-slate-200/90 px-5 py-4 dark:border-slate-700/80">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-purple-200 bg-purple-50 text-purple-600 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-400">
+            <Clock className="h-6 w-6" />
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              Avg. Processing Time
+            </p>
+            <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {kpis.avgProcessingTime !== null
+                ? `${kpis.avgProcessingTime}s`
+                : "—"}
+            </p>
+          </div>
+        </div>
+
+        <div className="nebula-card-grid flex items-center gap-4 rounded-2xl border border-slate-200/90 px-5 py-4 dark:border-slate-700/80">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400">
+            <Target className="h-6 w-6" />
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              Overall Extraction Accuracy
+            </p>
+            <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {kpis.overallAccuracy !== null
+                ? `${kpis.overallAccuracy}%`
+                : "—"}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Decluttered Universal Drag & Drop Upload Hub */}
+      <section className="nebula-card-grid rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
+        <div className="p-5 sm:p-6">
+          {/* Extraction Profile Pills */}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Extraction Profile:
+            </span>
+            <div className="focus-group-subtle flex flex-wrap items-center gap-2">
+              {EXTRACTION_PROFILE_CONFIGS.map((profile) => {
+                const Icon = PROFILE_ICONS[profile.id];
+                const isSelected = selectedProfile === profile.id;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    onClick={() => setSelectedProfile(profile.id)}
+                    title={profile.routeSummary}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                      isSelected
+                        ? "border-blue-300 bg-blue-50 text-blue-700 shadow-xs dark:border-blue-500/50 dark:bg-blue-500/15 dark:text-blue-300"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {profile.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <p className="mb-4 text-xs text-slate-500 dark:text-slate-400">
+            {activeProfileConfig.routeSummary}
+          </p>
+
+          {/* Dropzone */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={activeProfileConfig.accept}
+            onChange={handleFileInputChange}
+            className="hidden"
+            aria-label="Choose a file to upload"
+          />
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            className={`flex cursor-pointer flex-col items-center rounded-2xl border-2 border-dashed px-5 py-8 text-center transition-all sm:py-10 ${
+              isDragging
+                ? "border-blue-500 bg-blue-50/90 dark:border-blue-400 dark:bg-blue-950/35"
+                : "border-blue-300/80 bg-blue-50/45 hover:border-blue-400 hover:bg-blue-50/70 dark:border-blue-500/35 dark:bg-blue-950/20 dark:hover:border-blue-400/60"
+            }`}
+          >
+            {/* Action Buttons */}
+            <div
+              className="focus-group-subtle mb-6 flex flex-wrap items-center justify-center gap-2"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setCameraOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500/50"
+              >
+                <Camera className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                Scan with Camera
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAudioOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs hover:border-purple-300 hover:bg-purple-50 hover:text-purple-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-purple-500/50"
+              >
+                <Mic className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
+                Record Live Audio
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDriveOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500/50"
+              >
+                <HardDrive className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                Google Drive
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleClipboardButtonClick()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-amber-500/50"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                Paste from Clipboard (Ctrl+V)
+              </button>
+            </div>
+
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-100/80 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400">
+              <CloudUpload className="h-7 w-7" />
+            </div>
+
+            <p className="mt-3 text-base font-bold text-slate-900 sm:text-lg dark:text-white">
+              Drag &amp; drop any file here, or click to browse
+            </p>
+            <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
+              {activeProfileConfig.helperCaption}
+            </p>
+            <p className="mt-3 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+              Max 25MB &middot; Auto-deleted after 24h
+            </p>
+          </div>
+
+          {/* Toggleable Sample Files Popover */}
+          <div className="mt-4 flex justify-center">
+            <div className="relative" ref={presetsRef}>
+              <button
+                type="button"
+                onClick={() => setPresetsOpen((prev) => !prev)}
+                aria-expanded={presetsOpen}
+                aria-haspopup="menu"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500/50"
+              >
+                <FlaskConical className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                Try sample files
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                    presetsOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {presetsOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-1/2 z-30 mt-2 w-[min(92vw,340px)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+                    Test Guardrails &amp; Workflows
+                  </p>
+                  <div className="focus-group-subtle flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPresetsOpen(false);
+                        void handleSamplePreset("audio");
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-left text-xs font-medium text-purple-700 hover:bg-purple-100 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <FileAudio className="h-3.5 w-3.5 shrink-0" />
+                        Sample Audio (.wav)
+                      </span>
+                      <span className="text-[10.5px] opacity-70">8.3 MB</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPresetsOpen(false);
+                        void handleSamplePreset("pdf");
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <FileText className="h-3.5 w-3.5 shrink-0" />
+                        Multi-Page Invoice (.pdf)
+                      </span>
+                      <span className="text-[10.5px] opacity-70">5.6 MB</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPresetsOpen(false);
+                        void handleSamplePreset("csv");
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                        Financial Table (.csv)
+                      </span>
+                      <span className="text-[10.5px] opacity-70">0.4 MB</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPresetsOpen(false);
+                        void handleSamplePreset("blocked");
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                        Blocked Test (.exe)
+                      </span>
+                      <span className="text-[10.5px] opacity-70">Guardrail</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOversizedFile(DEFAULT_OVERSIZED_DEMO);
+                        setCompressionOpen(true);
+                        setPresetsOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Archive className="h-3.5 w-3.5 shrink-0" />
+                        Test &gt;25MB File (.pdf)
+                      </span>
+                      <span className="text-[10.5px] opacity-70">38.4 MB</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Active Batch Processing Queue — hidden when idle */}
+      {jobs.length > 0 && (
+        <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+            <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-800 sm:text-sm dark:text-slate-100">
+              <Zap className="h-4 w-4 text-amber-500" />
+              Active Processing ({jobs.length})
+            </h2>
+          </div>
+
+          <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
+            {jobs.map((job) => (
+              <div
+                key={job.id}
+                className="flex flex-col gap-3 p-5 lg:flex-row lg:items-center lg:justify-between"
+              >
+                <div className="min-w-0 lg:w-64">
+                  <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                    {job.name}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {job.sizeLabel}
+                  </p>
+                </div>
+
+                <div className="flex-1">
+                  <div className="mb-1.5 flex items-center gap-2 text-xs">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">
+                      {job.pipelineLabel}
+                    </span>
+                    <span className="text-blue-600 dark:text-blue-400">
+                      {job.statusLabel}
+                    </span>
+                  </div>
+
+                  <div className="mb-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                      style={{ width: `${job.progress}%` }}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] font-medium">
+                    <span
+                      className={`inline-flex items-center gap-1 ${
+                        job.step > 0
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : "text-blue-600 dark:text-blue-400"
+                      }`}
+                    >
+                      {job.step > 0 ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                      Ingest &amp; Validate
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                    <span
+                      className={`inline-flex items-center gap-1 ${
+                        job.step > 1
+                          ? "text-emerald-700 dark:text-emerald-400"
+                          : job.step === 1
+                            ? "text-blue-600 dark:text-blue-400"
+                            : "text-slate-400 dark:text-slate-500"
+                      }`}
+                    >
+                      {job.step > 1 ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : job.step === 1 ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <Circle className="h-3 w-3" />
+                      )}
+                      Gemini Vision Analysis
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                    <span
+                      className={`inline-flex items-center gap-1 ${
+                        job.step >= 2
+                          ? "text-blue-600 dark:text-blue-400"
+                          : "text-slate-400 dark:text-slate-500"
+                      }`}
+                    >
+                      {job.step >= 2 ? (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      ) : (
+                        <Circle className="h-3 w-3" />
+                      )}
+                      Save &amp; Open Summary
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Stored Database Datasets & Processed Files Table */}
+      <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
+        <div className="border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+          <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
+            Stored Database Datasets &amp; Processed Files
+          </h2>
+        </div>
+
+        {/* Filter & Export Toolbar */}
+        <div className="flex flex-col gap-3 border-b border-slate-200/80 px-5 py-4 lg:flex-row lg:items-center lg:justify-between dark:border-slate-800">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Filter by filename..."
+                className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 sm:w-52 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="focus-group-subtle flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              {FILTER_TABS.map((tab) => {
+                const isActive = activeFilter === tab;
+                const count =
+                  tab === "All"
+                    ? records.length
+                    : records.filter((r) => r.category === tab).length;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      setActiveFilter(tab);
+                      setCurrentPage(1);
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                      isActive
+                        ? "bg-white text-blue-600 shadow-xs dark:bg-slate-900 dark:text-blue-400"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    {tab}
+                    {count > 0 && (
+                      <span className="ml-1 text-[10px] opacity-65">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="focus-group-subtle flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={filteredRecords.length === 0}
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download Combined CSV
+            </button>
+          </div>
+        </div>
+
+        {/* Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-xs">
+            <thead className="border-b border-slate-200/80 bg-slate-50/50 text-[11px] font-semibold tracking-wider text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
+              <tr>
+                <th className="w-10 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Select all visible rows"
+                    className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600"
+                  />
+                </th>
+                <th className="px-3 py-3">Name</th>
+                <th className="px-3 py-3">Content Type</th>
+                <th className="px-3 py-3">Detected</th>
+                <th className="px-3 py-3">Result</th>
+                <th className="px-3 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+              {isLoadingRecords ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
+                  >
+                    Loading saved records...
+                  </td>
+                </tr>
+              ) : pageRecords.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
+                  >
+                    {records.length === 0
+                      ? "No files processed yet. Drop any receipt image or document above to analyze it with Gemini Vision and save it permanently."
+                      : "No files match the current search or filter."}
+                  </td>
+                </tr>
+              ) : (
+                pageRecords.map((record) => {
+                  const isChecked = selectedIds.includes(record.id);
+                  return (
+                    <tr
+                      key={record.id}
+                      className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                    >
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleRow(record.id)}
+                          aria-label={`Select ${record.fileName}`}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600"
+                        />
+                      </td>
+                      <td className="px-3 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                        <div>{record.fileName}</div>
+                        <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                          {record.sizeLabel}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-slate-600 dark:text-slate-300">
+                        {record.contentType}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {record.detectedType.replaceAll("_", " ")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-slate-700 dark:text-slate-200">
+                        <div>
+                          {record.merchant
+                            ? record.merchant
+                            : record.availability}
+                        </div>
+                        {record.total !== null ? (
+                          <div className="text-[10.5px] font-semibold text-blue-600 dark:text-blue-400">
+                            Total: {record.currency || "$"}
+                            {record.total.toFixed(2)}
+                          </div>
+                        ) : (
+                          record.compressedNote && (
+                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                              ({record.compressedNote})
+                            </div>
+                          )
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${getStatusBadgeClass(
+                            record.status
+                          )}`}
+                        >
+                          {record.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="focus-group-subtle flex items-center justify-end gap-1.5">
+                          <Link
+                            href={`/compare?id=${encodeURIComponent(record.id)}`}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            Compare
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => setJsonRecord(record)}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteRecord(record)}
+                            aria-label={`Delete ${record.fileName}`}
+                            className="rounded-md p-1 text-rose-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination Footer */}
+        <div className="flex flex-col items-center justify-between gap-3 border-t border-slate-200/80 px-5 py-3 text-xs text-slate-600 sm:flex-row dark:border-slate-800 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              Showing {filteredRecords.length === 0 ? 0 : startIdx + 1}&ndash;
+              {Math.min(startIdx + pageSize, filteredRecords.length)} of{" "}
+              {filteredRecords.length} records
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">&bull;</span>
+            <label className="inline-flex items-center gap-1.5">
+              <span>Show</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-800 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <option value={5}>5</option>
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+              </select>
+              <span>per page</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span>
+              Page {safePage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Modals */}
+      {cameraOpen && (
+        <CameraModal
+          onClose={() => setCameraOpen(false)}
+          onUsePhoto={(file) => void handleSelectedFile(file, "Camera")}
+        />
+      )}
+
+      {audioOpen && (
+        <AudioRecorderModal
+          onClose={() => setAudioOpen(false)}
+          onProcessRecording={(file) =>
+            void handleSelectedFile(file, "Live Microphone")
+          }
+        />
+      )}
+
+      {driveOpen && (
+        <GoogleDriveModal
+          onClose={() => setDriveOpen(false)}
+          onSelectFile={(sample) => void handleDriveImport(sample)}
+        />
+      )}
+
+      <CompressionModal
+        key={compressionOpen ? oversizedFile?.name ?? "open" : "closed"}
+        open={compressionOpen}
+        fileInfo={oversizedFile}
+        onClose={() => setCompressionOpen(false)}
+        onReplaceFile={() => {
+          setCompressionOpen(false);
+          fileInputRef.current?.click();
+        }}
+        onUploadCompressed={(info) => void handleUploadCompressed(info)}
+      />
+
+      <RecordDetailModal
+        record={jsonRecord}
+        onClose={() => setJsonRecord(null)}
+      />
+    </div>
+  );
+}
