@@ -105,7 +105,12 @@ def main() -> int:
         all_ground_truth = json.load(handle)
 
     raw_files = sorted(raw_dir.glob("*"))
-    raw_files = [path for path in raw_files if path.suffix.lower() in {".jpg", ".jpeg", ".png"}]
+    raw_files = [
+        path
+        for path in raw_files
+        if path.suffix.lower()
+        in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff", ".pdf"}
+    ]
     if args.limit:
         raw_files = raw_files[: args.limit]
 
@@ -119,6 +124,8 @@ def main() -> int:
         predictions = {}
         for path in raw_files:
             candidate = directory / path.name
+            if not candidate.is_file() and path.suffix.lower() in {".heic", ".heif"}:
+                candidate = directory / f"{path.stem}.png"
             if not candidate.is_file():
                 continue
             try:

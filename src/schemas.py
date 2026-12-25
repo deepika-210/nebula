@@ -11,9 +11,12 @@ class LineItem(BaseModel):
 
 
 class ExtractionResult(BaseModel):
-    source_type: Literal["image", "audio"]
+    source_type: Literal["image", "audio", "pdf"]
     source_file: str
-    raw_text: str = Field(description="OCR output for images or ASR transcript for audio")
+    raw_text: str = Field(description="OCR output for images/scanned PDFs, embedded text for text PDFs, or ASR transcript for audio")
+    input_format: Optional[str] = None
+    pdf_type: Optional[Literal["text", "scanned", "hybrid"]] = None
+    page_count: Optional[int] = Field(default=None, ge=1)
     merchant: Optional[str] = None
     transaction_date: Optional[str] = None
     currency: str = "INR"

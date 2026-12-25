@@ -1,10 +1,20 @@
-import re
-import cv2
 import gc
-
+import re
 from pathlib import Path
-from statistics import mean
-from paddleocr import PaddleOCR
+from statistics import mean, median
+
+import cv2
+import numpy as np
+
+from image_utils import (
+    IMAGE_EXTENSIONS,
+    MAX_IMAGE_SIDE,
+    PDF_EXTENSIONS,
+    extract_pdf_pages,
+    load_image_bgr,
+    normalized_input_format,
+    pil_to_bgr,
+)
 from schemas import ExtractionResult
 
 
@@ -63,8 +73,25 @@ def parse_amount(text: str) -> float | None:
             return -value if negative else value
         except ValueError:
             continue
+        value = _convert_number_string(token)
+        if value is not None:
+            values.append(value)
+    return values
 
-    return None
+
+def parse_amount(
+    text: str,
+    allow_small: bool = False,
+    prefer_last: bool = False,
+) -> float | None:
+    """Extract a single monetary amount from text."""
+    # Preserve original behavior when the whole line is purely a percentage.
+    if "%" in text and not re.sub(r"\d+(?:[.,]\d+)?\s*%", "", text).strip():
+        return None
+    if re.search(r"%\s*$", text.strip()) and len(re.findall(r"\d", text)) <= 5:
+        stripped = _PERCENT_RE.sub("", text).strip()
+        if not any(ch.isdigit() for ch in stripped):
+            return None
 
 
 def normalize(text: str) -> str:
@@ -141,7 +168,7 @@ def find_field_amount(
     scores: list[float],
     index: int,
     field: str,
-    lookahead: int = 3
+    lookahead: int = 3,
 ):
     line = lines[index]
     amount = extract_amount_from_line(line, field)
@@ -163,6 +190,8 @@ def find_total(lines: list[str], scores: list[float]):
     for i, line in enumerate(lines):
         if not is_total(line):
             continue
+        is_grand = is_grand_total(line)
+        base_priority = 3 if is_grand else 2
 
         # 1. FIRST: check inline on the TOTAL line (e.g. "TOTAL: 531.00" or "TOTAL: 174,600")
         inline_amount = extract_amount_from_line(line, "total")
@@ -300,20 +329,19 @@ def extract_image(image_path: str) -> ExtractionResult:
     return ExtractionResult(
         source_type="image",
         source_file=image_path,
-        raw_text=raw_text,
-        subtotal=subtotal,
-        tax=tax,
-        total=total,
-        confidence=average_confidence
+        raw_text=fields["raw_text"],
+        input_format=normalized_input_format(path_obj),
+        subtotal=fields["subtotal"],
+        tax=fields["tax"],
+        total=fields["total"],
+        confidence=fields["confidence"],
     )
 
 
 if __name__ == "__main__":
     folder = Path("data/receipts/raw")
     files = sorted(
-        list(folder.glob("*.jpg"))
-        + list(folder.glob("*.jpeg"))
-        + list(folder.glob("*.png"))
+        path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in supported
     )
 
     print(f"Found {len(files)} images")

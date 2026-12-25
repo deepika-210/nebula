@@ -151,7 +151,8 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
     if do_preprocess:
         import preprocess_image
 
-        print("[2/3] Preprocessing image (grayscale, denoise, CLAHE, deskew)...")
+        action = "Converting + preprocessing image" if needs_conversion else "Preprocessing image"
+        print(f"[2/3] {action} (EXIF orient, grayscale, denoise, CLAHE, deskew)...")
         if hasattr(preprocess_image, "preprocess_image"):
             target_path = preprocess_image.process_path(file_path, Path("data/processed/images"))[0][0]
         else:
@@ -159,6 +160,12 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
                 "No 'preprocess_image(path)' function found in src/preprocess_image.py"
             )
         print(f"      Saved cleaned file to: {target_path}")
+    elif needs_conversion:
+        from image_utils import convert_image_to_standard
+
+        print("[2/3] Converting HEIC/HEIF image to standard PNG...")
+        target_path = convert_image_to_standard(file_path, target_format="PNG")
+        print(f"      Saved converted file to: {target_path}")
     else:
         print("[2/3] Skipping preprocessing (--preprocess false).")
         target_path = file_path
@@ -184,7 +191,15 @@ def run_pipeline(input_file: str, do_preprocess: bool, quiet: bool = False) -> d
     meta = validate_and_classify(input_file)
     file_path = Path(meta["path"])
     media_type = meta["media_type"]
-    print(f"      Detected type: {media_type} ({meta['extension']}, {meta['size_bytes']} bytes)")
+    extra = ""
+    if media_type == "pdf":
+        extra = f", {meta.get('pdf_type', 'unknown')}, {meta.get('page_count', '?')} page(s)"
+    elif meta.get("needs_conversion"):
+        extra = ", conversion required"
+    print(
+        f"      Detected type: {media_type} ({meta['extension']}, "
+        f"{meta['size_bytes']} bytes{extra})"
+    )
 
     if media_type == "audio":
         result = run_audio_pipeline(file_path, do_preprocess, quiet=quiet)
@@ -203,12 +218,19 @@ def run_pipeline(input_file: str, do_preprocess: bool, quiet: bool = False) -> d
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Unified Nebula Pipeline: Ingest -> Preprocess -> Extract (Audio & Receipt Images)"
+        description=(
+            "Unified Nebula Pipeline: Ingest -> Preprocess -> Extract "
+            "(Images, Scanned/Text PDFs, and Audio)"
+        )
     )
     parser.add_argument(
         "--input",
         required=True,
-        help="Path to the input file (.wav for audio, .jpg/.jpeg/.png for receipts)",
+        help=(
+            "Path to the input file (.wav for audio; "
+            ".jpg/.jpeg/.png/.webp/.heic/.heif/.bmp/.tif/.tiff for images; "
+            ".pdf for scanned or text-based PDFs)"
+        ),
     )
     parser.add_argument(
         "--preprocess",

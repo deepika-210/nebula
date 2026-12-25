@@ -38,23 +38,31 @@ python src/evaluate_wer.py --mode clean
 
 Evaluation output is written under `results/`.
 
-## Receipt Pipeline
+## Receipt & Document Pipeline
 
-The Receipt Pipeline accepts `.jpg`, `.jpeg`, and `.png` files and runs ingestion, optional preprocessing, and receipt-field extraction.
+The Receipt & Document Pipeline accepts:
+
+- **Standard images**: `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, `.tiff`
+- **HEIC / HEIF photos**: `.heic`, `.heif` (decoded and converted to standard RGB `.png` via `pillow-heif`)
+- **Scanned receipt & camera-captured images**: automatic EXIF orientation correction, alpha-to-white compositing, safe high-resolution downscaling, grayscale/denoising, CLAHE contrast enhancement, and deskewing
+- **PDF documents**: `.pdf` — supports **text-based** PDFs (direct embedded text extraction), **scanned** PDFs (page rendering + preprocessing + OCR), and **hybrid** multi-page PDFs
 
 Run the pipeline with preprocessing enabled:
 
 ```powershell
 python src/pipeline.py --input path\to\receipt.jpg --preprocess true
+python src/pipeline.py --input path\to\photo.heic --preprocess true
+python src/pipeline.py --input path\to\receipt.webp --preprocess true
+python src/pipeline.py --input path\to\invoice.pdf --preprocess true
 ```
 
-Run receipt extraction without preprocessing:
+Run extraction without preprocessing:
 
 ```powershell
 python src/pipeline.py --input path\to\receipt.jpg --preprocess false
 ```
 
-The pipeline rejects missing, empty, unsupported, unreadable, and invalid image inputs with a concise error message.
+The pipeline rejects missing, empty, unsupported, unreadable, and invalid image/PDF inputs with a concise error message.
 
 ## Testing
 
