@@ -95,20 +95,14 @@ def parse_amount(
 
 
 def normalize(text: str) -> str:
-
     text = text.upper()
-
-    # OCR substitutions
     text = text.replace("8", "O")
     text = text.replace("0", "O")
-
     return re.sub(r"[^A-Z]", "", text)
 
 
 def is_subtotal(text: str) -> bool:
-
     value = normalize(text)
-
     patterns = (
         "SUBTOTAL",
         "SUBTOTAI",
@@ -120,20 +114,17 @@ def is_subtotal(text: str) -> bool:
         "SUTOTAL",
         "BTOTAL"
     )
-
     if any(pattern in value for pattern in patterns):
         return True
     return bool(re.search(r"[SB]U[BG].*T[O08]T", text.upper()))
 
 
 def is_tax(text: str) -> bool:
-
     upper = text.upper()
     if re.search(r"\b(TAX|GST|CGST|SGST|IGST)\b", upper):
         return True
     if re.search(r"PB\s*[-.]?\s*1", upper):
         return True
-
     return False
 
 
@@ -147,9 +138,7 @@ def is_total(text: str) -> bool:
 
 
 def is_payment(text: str) -> bool:
-
     upper = text.upper()
-
     return bool(
         re.search(
             r"\b(CASH|CARD|PAYMENT|TUNAI|CHANGE|KEMBALIAN|VISA|EDC|COUPON)\b",
@@ -181,21 +170,12 @@ def find_field_amount(
     field: str,
     lookahead: int = 3,
 ):
-
     line = lines[index]
-
-    # First check for an actual inline amount
     amount = extract_amount_from_line(line, field)
-
     if amount is not None and amount >= 0:
         return amount, scores[index]
 
-    # Search following OCR lines
-    for j in range(
-        index + 1,
-        min(index + lookahead + 1, len(lines))
-    ):
-
+    for j in range(index + 1, min(index + lookahead + 1, len(lines))):
         current = lines[j].strip()
         if is_subtotal(current) or is_tax(current) or is_total(current) or is_payment(current):
             break
@@ -208,7 +188,6 @@ def find_field_amount(
 
 def find_total(lines: list[str], scores: list[float]):
     for i, line in enumerate(lines):
-
         if not is_total(line):
             continue
         is_grand = is_grand_total(line)
@@ -242,10 +221,6 @@ def find_total(lines: list[str], scores: list[float]):
 
     return None, None
 
-
-# ============================================================
-# IMAGE PREPROCESSING
-# ============================================================
 
 def preprocess_image(image_path: str):
     img = cv2.imread(str(image_path))
@@ -319,109 +294,28 @@ def extract_image(image_path: str) -> ExtractionResult:
                     lines.append(str(text))
                     scores.append(float(score))
 
-    return lines, scores
+    raw_text = "\n".join(lines)
 
+    subtotal = None
+    tax = None
+    total = None
 
-def ocr_image_array(image: np.ndarray) -> tuple[list[str], list[float]]:
-    """Run PaddleOCR on an in-memory BGR image array and return ordered lines + scores."""
-    if image.ndim == 2:
-        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-    result = get_ocr().predict(image)
-    return extract_lines_from_ocr_result(result)
+    field_confidences = {
+        "subtotal": None,
+        "tax": None,
+        "total": None
+    }
 
-
-def _amounts_match(a: float, b: float) -> bool:
-    return abs(a - b) <= max(1.0, max(abs(a), abs(b)) * 0.005)
-
-
-def _select_best_fields(
-    sub_candidates: list[dict],
-    tax_candidates: list[dict],
-    tot_candidates: list[dict],
-    discount_val: float | None,
-    service_val: float | None,
-    rounding_val: float | None,
-) -> tuple[dict | None, dict | None, dict | None]:
-    """Choose the best (subtotal, tax, total) using priority + arithmetic consistency."""
-    best_sub = max(sub_candidates, key=lambda c: (c["score"], c["index"])) if sub_candidates else None
-    best_tax = max(tax_candidates, key=lambda c: (c["score"], c["index"])) if tax_candidates else None
-    best_tot = (
-        max(tot_candidates, key=lambda c: (c["priority"], c["index"], c["score"]))
-        if tot_candidates
-        else None
-    )
-
-    if not tot_candidates or not sub_candidates:
-        return best_sub, best_tax, best_tot
-
-    disc = abs(discount_val) if discount_val is not None else 0.0
-    svc = service_val if service_val is not None else 0.0
-    rnd = rounding_val if rounding_val is not None else 0.0
-
-    # Check if any candidate triple reconciles mathematically.
-    best_combo = None
-    best_rank = (-1.0, -1.0, -1.0)
-    tax_options: list[dict | None] = list(tax_candidates) if tax_candidates else [None]
-
-    for sc in sub_candidates:
-        for tc in tax_options:
-            tax_amt = tc["value"] if tc is not None else 0.0
-            for totc in tot_candidates:
-                sv, tv = sc["value"], totc["value"]
-                matched = (
-                    _amounts_match(sv + tax_amt + svc + rnd - disc, tv)
-                    or _amounts_match(sv + tax_amt + svc + rnd, tv)
-                    or _amounts_match(sv + tax_amt, tv)
-                    or (tc is None and _amounts_match(sv - disc, tv))
-                    or (tc is None and _amounts_match(sv, tv))
-                )
-                if not matched:
-                    continue
-                score_sum = sc["score"] + totc["score"] + (tc["score"] if tc else 0.0)
-                rank = (totc["priority"], float(totc["is_grand"]), score_sum)
-                if rank > best_rank:
-                    best_rank = rank
-                    best_combo = (sc, tc, totc)
-
-    if best_combo is not None:
-        return best_combo
-    return best_sub, best_tax, best_tot
-
-
-def parse_receipt_fields(lines: list[str], scores: list[float]) -> dict:
-    """Extract subtotal, tax, total, and average confidence from ordered text lines."""
-    sub_candidates: list[dict] = []
-    tax_candidates: list[dict] = []
-    discount_val: float | None = None
-    service_val: float | None = None
-    rounding_val: float | None = None
-
-    # SUBTOTAL
     for i, line in enumerate(lines):
-
         if is_subtotal(line):
-
-            amount, confidence = find_field_amount(
-                lines,
-                scores,
-                i,
-                "subtotal"
-            )
-
+            amount, confidence = find_field_amount(lines, scores, i, "subtotal")
             if amount is not None:
                 subtotal = amount
                 field_confidences["subtotal"] = confidence
 
     for i, line in enumerate(lines):
         if is_tax(line):
-
-            amount, confidence = find_field_amount(
-                lines,
-                scores,
-                i,
-                "tax"
-            )
-
+            amount, confidence = find_field_amount(lines, scores, i, "tax")
             if amount is not None:
                 tax = amount
                 field_confidences["tax"] = confidence
@@ -444,12 +338,7 @@ def parse_receipt_fields(lines: list[str], scores: list[float]) -> dict:
     )
 
 
-# ============================================================
-# BATCH TEST
-# ============================================================
-
 if __name__ == "__main__":
-
     folder = Path("data/receipts/raw")
     files = sorted(
         path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in supported
@@ -461,39 +350,24 @@ if __name__ == "__main__":
     failed = 0
 
     for path in files:
-
         print("\n" + "=" * 50)
         print("Processing:", path.name)
         print("=" * 50)
-
         try:
-
             result = extract_image(str(path))
             print("Subtotal:", result.subtotal)
             print("Tax:", result.tax)
             print("Total:", result.total)
             print("Confidence:", result.confidence)
-
-            if all(
-                value is not None
-                for value in (
-                    result.subtotal,
-                    result.tax,
-                    result.total
-                )
-            ):
+            if all(v is not None for v in (result.subtotal, result.tax, result.total)):
                 success += 1
                 print("SUCCESS")
-
             else:
                 partial += 1
                 print("PARTIAL")
-
         except Exception as exc:
-
             failed += 1
             print("FAILED:", exc)
-
         finally:
             gc.collect()
 

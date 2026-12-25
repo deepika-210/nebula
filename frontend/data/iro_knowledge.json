@@ -1,0 +1,349 @@
+{
+  "schemaVersion": "1.0.0",
+  "projectInfo": {
+    "name": "ScanAndSpeak",
+    "subtitle": "Powered by Dual-Track AI • NEBULA Problem Statement",
+    "problemStatement": "NEBULA — solving real-world noisy, skewed, and degraded multi-modal inputs (vision + audio) with high extraction accuracy and fast latency.",
+    "summary": "ScanAndSpeak is a unified dual-track AI platform that turns crumpled or blurry receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
+    "mission": "Bridge messy real-world captures and clean machine-readable schemas (JSON, CSV, TXT, PNG) inside a transparent Before vs. After verification workspace.",
+    "routes": [
+      { "path": "/", "purpose": "Overview landing page featuring the ScanAndSpeak logo and 3-step How It Works cards." },
+      { "path": "/uploading", "purpose": "Universal drag-and-drop Upload Hub with extraction profile pills, live Camera, Audio Recorder, Google Drive picker, Ctrl+V paste, >25MB Compression Modal, and live processing queue." },
+      { "path": "/compare", "purpose": "Side-by-side Before vs. After comparison workspace for images, audio (real waveform + playback), and multi-page PDFs with export controls." },
+      { "path": "/feature-summary", "purpose": "Interactive grid of all 21 supported input modalities across 5 categories with clickable Pipeline Diagnostic & Workflow Modals and live DB summary table." },
+      { "path": "/about", "purpose": "Project mission, Team ScanAndSpeak profiles, benchmark datasets, live workload metrics, interactive star-rating feedback, and roadmap." },
+      { "path": "/login", "purpose": "Google OAuth 2.0 sign-in screen powered by NextAuth." }
+    ],
+    "team": [
+      {
+        "name": "Samar Varshney",
+        "role": "Project Lead & Full-Stack Architecture",
+        "focus": "Led the ScanAndSpeak architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and persistent local database.",
+        "skills": ["Next.js", "TypeScript", "Gemini API", "OpenCV.js", "Local Persistence"]
+      },
+      {
+        "name": "Deepika",
+        "role": "Vision OCR & Document Pipeline Lead",
+        "focus": "Designed the receipt scanning workflow, perspective warp flattening, adaptive background cleanup, and structured document layout extraction.",
+        "skills": ["Computer Vision", "OpenCV.js", "OCR", "Image Preprocessing", "Document Layouts"]
+      },
+      {
+        "name": "Priya",
+        "role": "Audio DSP & Speech-to-Text Lead",
+        "focus": "Architected the live audio ingestion pipeline, dynamic Web Audio API waveform decoding, verbatim transcription, and entity extraction.",
+        "skills": ["Audio DSP", "Web Audio API", "Speech-to-Text", "Diarization", "Entity Extraction"]
+      }
+    ]
+  },
+  "dataTypes": {
+    "totalModalities": 21,
+    "categories": [
+      {
+        "id": "image-inputs",
+        "name": "Image Inputs",
+        "modalities": ["JPG / JPEG", "PNG", "WEBP", "HEIC", "Scanned Receipts", "Camera Captures"],
+        "difficulties": [
+          "Blurry hand-held focus & motion blur",
+          "Skew and perspective warp from angled photos",
+          "Shadows, uneven lighting, and glare",
+          "Faded thermal ink and crumpled paper creases",
+          "Lossy compression artifacts and transparent PNG backgrounds"
+        ]
+      },
+      {
+        "id": "audio-inputs",
+        "name": "Audio Inputs",
+        "modalities": ["WAV", "MP3", "M4A", "FLAC", "OGG"],
+        "difficulties": [
+          "Background noise, traffic hum, and room echo",
+          "Microphone clipping and low-volume speech",
+          "Overlapping speakers and varied accents",
+          "Lossy bitrate compression and variable codec headers"
+        ]
+      },
+      {
+        "id": "documents",
+        "name": "Documents",
+        "modalities": ["PDF Invoices", "Multi-page Receipts", "Scanned Documents", "DOCX Invoices"],
+        "difficulties": [
+          "Multi-column layout shifts and split line-item tables",
+          "Large multi-page files exceeding payload limits (>25 MB)",
+          "Low-DPI embedded scans mixed with vector text",
+          "Header/footer metadata spanning across pages"
+        ]
+      },
+      {
+        "id": "live-capture",
+        "name": "Live Images & Capture",
+        "modalities": ["Live Camera", "Mobile Sync", "Video Frames"],
+        "difficulties": [
+          "Camera permission/device variability",
+          "Auto-focus jitter during snapshot capture",
+          "Uneven indoor lighting and steep viewing angles",
+          "Motion blur between consecutive video frames"
+        ]
+      },
+      {
+        "id": "manual-forms",
+        "name": "Manual Input & Forms",
+        "modalities": ["Manual Form", "Paste Clipboard", "Direct CSV Upload"],
+        "difficulties": [
+          "Inconsistent delimiters, quoting, and encodings",
+          "Malformed numeric columns or missing headers",
+          "Mixed text/image clipboard payloads",
+          "Manual key-value typing errors and arithmetic mismatches"
+        ]
+      }
+    ],
+    "benchmarkDatasets": [
+      {
+        "name": "Naver Clova CORD-v2",
+        "description": "1,000+ annotated physical receipt images used to validate OCR readability, binarization, and deskew quality."
+      },
+      {
+        "name": "CHiME-1 & Custom Speech Datasets",
+        "description": "450+ clean and noisy audio recordings used to benchmark speech clarity, speaker diarization, and transcription accuracy."
+      }
+    ]
+  },
+  "skillsByModality": [
+    {
+      "category": "Image Inputs",
+      "modalities": ["JPG / JPEG", "PNG", "WEBP", "HEIC", "Scanned Receipts", "Camera Captures"],
+      "techniques": [
+        "Client-side canvas resize (max 1600px, JPEG 0.85) for rapid upload",
+        "OpenCV.js 4-corner contour detection (findContours + approxPolyDP) and warpPerspective flattening",
+        "Adaptive / Otsu thresholding blend & illumination normalization for crisp white paper backgrounds",
+        "Gentle unsharp-mask sharpening and gamma/contrast stretch fallback (imageEnhancer.ts)",
+        "Gemini 3.5 Flash-Lite multimodal Vision OCR with strict actual-text JSON extraction and math cross-check"
+      ],
+      "skills": ["Computer Vision", "OpenCV.js / WASM", "Canvas Image Processing", "Multimodal Prompting", "Schema Validation"]
+    },
+    {
+      "category": "Audio Inputs",
+      "modalities": ["WAV", "MP3", "M4A", "FLAC", "OGG"],
+      "techniques": [
+        "Web Audio API waveform decoding (AudioContext.decodeAudioData) with real click-to-seek playback",
+        "HTTP Range (206 Partial Content) streaming from /api/uploads/[filename]",
+        "Gemini 3.5 Flash-Lite Speech-to-Text (STT) using inline_data audio payloads",
+        "Verbatim transcription with timestamp segmentation and speaker diarization",
+        "Null-safe entity extraction (merchant, date, orderId, items, total) with zero hallucinated dialogue"
+      ],
+      "skills": ["Audio DSP", "Web Audio API", "Speech-to-Text", "Speaker Diarization", "Entity Extraction"]
+    },
+    {
+      "category": "Documents",
+      "modalities": ["PDF Invoices", "Multi-page Receipts", "Scanned Documents", "DOCX Invoices"],
+      "techniques": [
+        "Ingest guardrails & >25 MB compression trigger (CompressionModal)",
+        "Page-indexed previewing and multi-page layout-aware parsing",
+        "Heading, key-value metadata, and tabular line-item extraction",
+        "Numeric normalization and cross-page row stitching",
+        "Structured JSON, CSV, and Markdown export schemas"
+      ],
+      "skills": ["Document Parsing", "OCR Layout Analysis", "Data Normalization", "Typed Schema Validation"]
+    },
+    {
+      "category": "Live Images & Capture",
+      "modalities": ["Live Camera", "Mobile Sync", "Video Frames"],
+      "techniques": [
+        "Browser MediaDevices camera stream (getUserMedia) with live snapshot capture",
+        "MediaRecorder live microphone recording with playback preview",
+        "Auto-detect MIME routing and sharpness-aware preprocessing",
+        "Instant OpenCV.js crop/deskew and persistent DB save"
+      ],
+      "skills": ["Browser Media APIs", "Real-Time Ingestion", "Responsive UX", "Client-Side Preprocessing"]
+    },
+    {
+      "category": "Manual Input & Forms",
+      "modalities": ["Manual Form", "Paste Clipboard", "Direct CSV Upload"],
+      "techniques": [
+        "Global Ctrl+V window paste listener + navigator.clipboard.read() fallback",
+        "Delimiter, quoting, and header sniffing for structured CSV tables",
+        "Numeric sanity checks and Zod / TypeScript schema typing",
+        "Instant persistence into records.json and one-click CSV/JSON export"
+      ],
+      "skills": ["Clipboard API", "Structured Parsing", "Form Validation", "UTF-8 Export Engineering"]
+    }
+  ],
+  "techStack": {
+    "frontend": [
+      "Next.js 16 (App Router, Turbopack)",
+      "React 19",
+      "TypeScript",
+      "Tailwind CSS v4 (Light/Dark grid theme + .focus-group sibling-blur hover)",
+      "Recharts (Bar & Circular/Donut diagnostic charts)",
+      "Lucide React icons",
+      "Web Audio API (AudioContext.decodeAudioData real waveforms)",
+      "OpenCV.js (client-side docScanner.ts perspective crop & cleanup)"
+    ],
+    "backendApiRoutes": [
+      "POST /api/analyze — Parallel Gemini 3.5 Flash-Lite Vision OCR + Nano Banana restoration attempt",
+      "POST /api/enhance — Gemini Nano Banana image restoration endpoint with graceful fallback",
+      "POST /api/analyze-audio — Gemini 3.5 Flash-Lite live audio Speech-to-Text & entity extraction",
+      "GET /api/records & POST /api/records — Persistent record listing, KPI computation, and creation",
+      "GET / PATCH / DELETE /api/records/[id] — Single-record lookup, OpenCV scan persistence, and deletion",
+      "GET /api/uploads/[filename] — Safe media serving with HTTP Range (206) audio seeking",
+      "GET /api/modalities — Seeds and serves all 21 modality blueprints from modalities.json",
+      "POST /api/iro — Gemini 3.5 Flash-Lite grounded Q&A assistant with local keyword fallback",
+      "GET /api/iro/knowledge — Serves iro_knowledge.json merged with live DB metrics",
+      "GET / POST /api/reviews — Persistent user ratings & reviews stored in reviews.json",
+      "GET/POST /api/auth/[...nextauth] — Google OAuth 2.0 via NextAuth.js"
+    ],
+    "aiModels": [
+      "Google Gemini API — gemini-3.5-flash-lite (structured OCR, non-receipt classification, verbatim Audio STT)",
+      "Optional Nano Banana AI restoration — gemini-3.1-flash-lite-image (gracefully falls back to free OpenCV.js scanner when unavailable or 429 rate-limited)"
+    ],
+    "databaseStorage": [
+      "Local JSON persistence: frontend/data/records.json (processed records & metadata)",
+      "Local JSON persistence: frontend/data/modalities.json (21 modality blueprints)",
+      "Local JSON persistence: frontend/data/iro_knowledge.json (this Iro knowledge base)",
+      "Local media directory: frontend/data/uploads/ (saved original/enhanced images & audio files)",
+      "Browser localStorage: scanandspeak-feedback (user star ratings & reviews) and nebula-theme (Light/Dark preference)"
+    ],
+    "languages": [
+      "TypeScript",
+      "JavaScript",
+      "Python (reference ingestion guardrails & backend scripts in repo src/)",
+      "JSON",
+      "CSS / HTML"
+    ]
+  },
+  "workflow": {
+    "steps": [
+      {
+        "step": "01",
+        "title": "Upload / Record",
+        "detail": "Drop files, browse, capture via Live Camera, record live audio via MediaRecorder, pick from Google Drive modal, paste with Ctrl+V, or try sample presets on /uploading."
+      },
+      {
+        "step": "02",
+        "title": "Ingest Guardrail & Validation",
+        "detail": "Validate MIME type (blocking unsafe executables like .exe), check file size against recommended limits, and trigger CompressionModal if a file exceeds 25 MB."
+      },
+      {
+        "step": "03",
+        "title": "Preprocess & Clean",
+        "detail": "Images resize to max 1600px client-side and run OpenCV.js 4-corner perspective warp + adaptive lighting cleanup (or canvas enhancement fallback). Audio decodes a real peak waveform via AudioContext.decodeAudioData."
+      },
+      {
+        "step": "04",
+        "title": "AI Extract / Transcribe",
+        "detail": "Gemini 3.5 Flash-Lite extracts real visible receipt/document fields (merchant, date/time, line items, subtotal, tax, total) or transcribes verbatim audio with timestamps, speaker labels, and spoken entities."
+      },
+      {
+        "step": "05",
+        "title": "Cross-Check & Confidence Scoring",
+        "detail": "Verify subtotal + tax = total, flag non-receipt photos honestly without inventing items, assign confidence scores, and compute processing latency."
+      },
+      {
+        "step": "06",
+        "title": "Persist & Export",
+        "detail": "Save records and media in frontend/data/records.json and frontend/data/uploads/, auto-navigate to /compare?id=... for Before vs. After verification, and export PNG, JSON, TXT, or CSV."
+      }
+    ],
+    "comparisonAndExport": "The /compare?id=... workspace shows only the track matching the uploaded file (Image, Audio, or PDF): side-by-side raw vs. cleaned receipt with Download Clear Image + JSON copy/download; real HTML5 audio playback with click-to-seek waveform, verbatim transcript, and TXT export; or multi-page PDF preview with tables, JSON/Markdown toggle, and CSV export."
+  },
+  "backendGlossary": [
+    {
+      "term": "OCR (Optical Character Recognition)",
+      "category": "Vision",
+      "definition": "The process of detecting and converting printed or photographed text inside images and scanned PDFs into machine-readable characters and structured JSON.",
+      "purpose": "Turns static receipt photos and bills into searchable, editable line items, merchants, dates, and totals.",
+      "whereUsed": "POST /api/analyze (Gemini 3.5 Flash-Lite Vision)"
+    },
+    {
+      "term": "Perspective Warp (cv.warpPerspective) & 4-Corner Contour Detection (findContours + approxPolyDP)",
+      "category": "Vision",
+      "definition": "Contour detection locates the largest 4-sided paper boundary in an image, and warpPerspective mathematically maps those angled corners into a flat top-down rectangle.",
+      "purpose": "Removes dark table backgrounds and straightens tilted or photographed receipts.",
+      "whereUsed": "frontend/lib/docScanner.ts (OpenCV.js)"
+    },
+    {
+      "term": "Adaptive / Otsu Thresholding & Binarization",
+      "category": "Vision",
+      "definition": "Local thresholding computes brightness cutoffs per pixel neighborhood (Adaptive) or globally (Otsu) to separate dark ink from uneven paper backgrounds.",
+      "purpose": "Makes faint thermal ink pop cleanly against a bright white background even when shadows fall across the receipt.",
+      "whereUsed": "frontend/lib/docScanner.ts"
+    },
+    {
+      "term": "Deskewing & Contrast Normalization",
+      "category": "Vision",
+      "definition": "Deskewing straightens rotated text baselines, while contrast normalization stretches muted pixel luminance across the visible range without harsh white blowouts.",
+      "purpose": "Improves legibility for blurry, dim, or low-contrast captures while preserving thin characters.",
+      "whereUsed": "frontend/lib/imageEnhancer.ts & docScanner.ts"
+    },
+    {
+      "term": "Web Audio API Waveform Decoding (AudioContext.decodeAudioData)",
+      "category": "Audio",
+      "definition": "Browser-native audio decoding that turns compressed audio bytes into raw PCM channel samples so peak amplitudes can be measured accurately.",
+      "purpose": "Generates real dynamic waveforms directly from the uploaded file and enables accurate duration & click-to-seek playback.",
+      "whereUsed": "frontend/lib/audioUtils.ts & CompareAudioTab.tsx"
+    },
+    {
+      "term": "Speech-to-Text (STT) & Verbatim Transcription",
+      "category": "Audio",
+      "definition": "Automated recognition that converts spoken audio into exact word-for-word written text.",
+      "purpose": "Captures real spoken details accurately from noisy clips, interviews, or voice notes with zero invented dialogue.",
+      "whereUsed": "POST /api/analyze-audio (Gemini 3.5 Flash-Lite)"
+    },
+    {
+      "term": "Speaker Diarization & Timestamp Segmentation",
+      "category": "Audio",
+      "definition": "Splitting a transcript into ordered time ranges (start/end) and attributing each utterance to the corresponding speaker label.",
+      "purpose": "Makes multi-speaker recordings easy to skim, audit, and cite by timestamp.",
+      "whereUsed": "POST /api/analyze-audio & CompareAudioTab.tsx"
+    },
+    {
+      "term": "Entity Extraction & Structured JSON Schema",
+      "category": "AI & Data",
+      "definition": "Mapping unstructured text or transcripts into typed, null-safe JSON fields (merchant, date, orderId, lineItems, subtotal, tax, total).",
+      "purpose": "Powers reliable tables, arithmetic validation, and one-click CSV/JSON exports.",
+      "whereUsed": "/api/analyze, /api/analyze-audio, recordTypes.ts"
+    },
+    {
+      "term": "Graceful API Fallback (429 Free-Tier Image-Gen Fallback)",
+      "category": "Reliability",
+      "definition": "When optional paid-tier Nano Banana image restoration returns 400/403/404 or 429 quota errors, the app seamlessly switches to free client-side OpenCV.js scanning (or canvas enhancement).",
+      "purpose": "Ensures every user upload still finishes cleanly with a crisp scanned result and zero crashes.",
+      "whereUsed": "frontend/lib/nanoBanana.ts & CompareImageTab.tsx"
+    },
+    {
+      "term": "Local JSON Persistence & REST Route Handlers",
+      "category": "Backend",
+      "definition": "Next.js App Router API routes persisting structured records and media files into local disk JSON/upload storage (records.json, modalities.json, iro_knowledge.json).",
+      "purpose": "Keeps upload history, KPIs, modality blueprints, and Iro knowledge persistent across refreshes without requiring an external database server.",
+      "whereUsed": "frontend/lib/db.ts & frontend/app/api/*"
+    }
+  ],
+  "inputLimits": {
+    "formatsByCategory": [
+      { "category": "Images", "extensions": [".jpg", ".jpeg", ".png", ".webp", ".heic"], "recommendedMaxMb": 20, "hardGuardrailMb": 25 },
+      { "category": "Audio", "extensions": [".wav", ".mp3", ".m4a", ".flac", ".ogg", ".webm"], "recommendedMaxMb": 25, "hardGuardrailMb": 25 },
+      { "category": "Documents", "extensions": [".pdf", ".docx"], "recommendedMaxMb": 20, "hardGuardrailMb": 25 },
+      { "category": "Tables / CSV", "extensions": [".csv"], "recommendedMaxMb": 10, "hardGuardrailMb": 25 }
+    ],
+    "blockedFormats": [".exe", ".bat", ".sh", ".dll", "executable binaries"],
+    "oversizeProcedure": [
+      "1. Guardrail Detection: Files exceeding the 25 MB limit trigger a warning immediately before upload.",
+      "2. CompressionModal: Side-by-side comparison opens showing Original File (>25 MB) vs. Compressed Target (<25 MB) with progress bar.",
+      "3. Client-Side Optimization: Images are resized to max 1600px on the longest edge and re-encoded as JPEG (quality 0.85) or WEBP; long audio clips should be trimmed or resampled to lower bitrate before retrying.",
+      "4. Re-Validation: Once compressed under the limit, the file passes MIME & size guardrails again and enters the live processing queue cleanly without crashing the browser or hitting API payload limits."
+    ]
+  },
+  "liveStatsConfig": {
+    "recordsSource": "frontend/data/records.json",
+    "modalitiesSource": "frontend/data/modalities.json",
+    "knowledgeSource": "frontend/data/iro_knowledge.json",
+    "reviewsStorageKey": "scanandspeak-feedback",
+    "trackedMetrics": [
+      "Total files processed (completed vs. failed)",
+      "Category breakdown (Images vs. Audio vs. Documents)",
+      "Average extraction confidence / accuracy (%)",
+      "Average processing time (seconds)",
+      "Total registered modality blueprints",
+      "Saved user star ratings & reviews (Overall, Accuracy, Usability)"
+    ],
+    "noHardcodedCountsNote": "Iro never hardcodes fake scan counts or ratings. All stats are computed live from records.json, modalities.json, and saved browser reviews."
+  }
+}

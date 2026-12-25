@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -52,7 +53,7 @@ def print_comparison_table(media_type: str, raw_res: Any, clean_res: Any) -> Non
     print(f" BEFORE vs AFTER COMPARISON ({media_type.upper()})")
     print("=" * total_w)
 
-    if media_type in ("image", "pdf"):
+    if media_type == "image":
         raw_text = clean_d.get("raw_text") or ""
         print("\n[Simple Extracted Text - After Preprocessing]")
         print(format_receipt_text(raw_text) if raw_text.strip() else "(empty)")
@@ -123,7 +124,6 @@ def run_audio_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
     from extract_audio import transcribe_audio
     from preprocess_audio import preprocess_audio
 
-    # 2. PREPROCESS
     if do_preprocess:
         print("[2/3] Preprocessing audio (16kHz, denoise, trim, normalize)...")
         target_path = preprocess_audio(file_path)
@@ -132,23 +132,22 @@ def run_audio_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
         print("[2/3] Skipping preprocessing (--preprocess false).")
         target_path = file_path
 
-    # 3. EXTRACT
     print(f"[3/3] Extracting transcript from: {target_path}")
     result = transcribe_audio(target_path)
 
-    print("\n--- Pipeline Result (Audio) ---")
-    print(f"File:       {result.file}")
-    print(f"Language:   {result.language}")
-    if hasattr(result, "confidence"):
-        print(f"Confidence: {result.confidence:.4f}")
-    print(f"Transcript: {result.text}")
+    if not quiet:
+        print("\n--- Pipeline Result (Audio) ---")
+        print(f"File:       {result.file}")
+        print(f"Language:   {result.language}")
+        if hasattr(result, "confidence"):
+            print(f"Confidence: {result.confidence:.4f}")
+        print(f"Transcript: {result.text}")
     return result
 
 
 def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False) -> Any:
     import extract_image
 
-    # 2. PREPROCESS
     if do_preprocess:
         import preprocess_image
 
@@ -156,8 +155,6 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
         print(f"[2/3] {action} (EXIF orient, grayscale, denoise, CLAHE, deskew)...")
         if hasattr(preprocess_image, "preprocess_image"):
             target_path = preprocess_image.process_path(file_path, Path("data/processed/images"))[0][0]
-
-
         else:
             raise AttributeError(
                 "No 'preprocess_image(path)' function found in src/preprocess_image.py"
@@ -173,7 +170,6 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
         print("[2/3] Skipping preprocessing (--preprocess false).")
         target_path = file_path
 
-    # 3. EXTRACT
     print(f"[3/3] Extracting receipt fields from: {target_path}")
     if hasattr(extract_image, "extract_receipt"):
         result = extract_image.extract_receipt(str(target_path))
@@ -184,41 +180,13 @@ def run_image_pipeline(file_path: Path, do_preprocess: bool, quiet: bool = False
             "No 'extract_receipt(path)' or 'extract_image(path)' function found in src/extract_image.py"
         )
 
-    print("\n--- Pipeline Result (Receipt Image) ---")
-    print(json.dumps(serialize_result(result), indent=2, ensure_ascii=False,default=str))
-    return result
-
-
-def run_pdf_pipeline(
-    file_path: Path,
-    do_preprocess: bool,
-    quiet: bool = False,
-    pdf_type: str | None = None,
-    page_count: int | None = None,
-) -> Any:
-    import extract_image
-
-    if pdf_type == "text":
-        print(f"[2/3] Detected text-based PDF ({page_count or '?'} page(s)); extracting embedded text directly.")
-    elif pdf_type == "scanned":
-        step = "rendering & preprocessing scanned pages" if do_preprocess else "rendering scanned pages for OCR"
-        print(f"[2/3] Detected scanned PDF ({page_count or '?'} page(s)); {step}...")
-    elif pdf_type == "hybrid":
-        print(f"[2/3] Detected hybrid PDF ({page_count or '?'} page(s)); mixing native text & OCR...")
-    else:
-        print("[2/3] Reading PDF pages...")
-
-    print(f"[3/3] Extracting receipt fields from: {file_path}")
-    result = extract_image.extract_pdf(file_path, do_preprocess=do_preprocess)
-
     if not quiet:
-        print("\n--- Pipeline Result (PDF) ---")
+        print("\n--- Pipeline Result (Receipt Image) ---")
         print(json.dumps(serialize_result(result), indent=2, ensure_ascii=False, default=str))
     return result
 
 
-def run_pipeline(input_file: str, do_preprocess: bool) -> dict[str, Any]:
-    # 1. INGEST (using src/ingest.py guardrails)
+def run_pipeline(input_file: str, do_preprocess: bool, quiet: bool = False) -> dict[str, Any]:
     print(f"[1/3] Ingesting: {input_file}")
     meta = validate_and_classify(input_file)
     file_path = Path(meta["path"])
@@ -234,7 +202,7 @@ def run_pipeline(input_file: str, do_preprocess: bool) -> dict[str, Any]:
     )
 
     if media_type == "audio":
-        result = run_audio_pipeline(file_path, do_preprocess)
+        result = run_audio_pipeline(file_path, do_preprocess, quiet=quiet)
     elif media_type == "image":
         result = run_image_pipeline(file_path, do_preprocess, quiet=quiet)
     else:
@@ -270,9 +238,21 @@ def main() -> None:
         default=True,
         help="Whether to run preprocessing before extraction (true/false)",
     )
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Run both raw and preprocessed pipelines and show a side-by-side comparison table",
+    )
     args = parser.parse_args()
     try:
-        run_pipeline(args.input, args.preprocess)
+        if args.compare:
+            print(">>> Running BEFORE (Raw)...")
+            raw_out = run_pipeline(args.input, do_preprocess=False, quiet=True)
+            print("\n>>> Running AFTER (Preprocessed)...")
+            clean_out = run_pipeline(args.input, do_preprocess=True, quiet=True)
+            print_comparison_table(raw_out["media_type"], raw_out["result"], clean_out["result"])
+        else:
+            run_pipeline(args.input, args.preprocess)
     except IngestionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
