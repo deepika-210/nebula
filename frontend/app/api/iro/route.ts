@@ -5,6 +5,7 @@ import { computeKpis, readAllRecords } from "@/lib/db";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ReviewModel } from "@/models/Review";
 import { MODALITY_BLUEPRINTS } from "@/lib/modalityBlueprints";
+import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
 import {
   answerIroQuery,
   type IroKnowledgeBase,
@@ -124,18 +125,15 @@ export async function POST(request: Request) {
       `KNOWLEDGE BASE:\n${JSON.stringify(knowledge)}`,
     ].join("\n");
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
-
-    const geminiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const geminiCall = await callGeminiWithRetryAndFallback({
+      apiKey,
+      primaryModel: MODEL,
+      body: {
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: message }] }],
-      }),
+      },
     });
+    const geminiRes = geminiCall.response;
 
     if (!geminiRes.ok) {
       return NextResponse.json({

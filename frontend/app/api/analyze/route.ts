@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { AnalyzedLineItem, DetectedType } from "@/lib/recordTypes";
 import { restoreImageWithNanoBanana } from "@/lib/nanoBanana";
+import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
 
 interface AnalyzeRequestBody {
   imageDataUrl?: string;
@@ -117,65 +118,37 @@ STRICT ACTUAL-TEXT RULES:
 }
 
 async function callGeminiOcr(params: {
-  endpoint: string;
+  apiKey: string;
   prompt: string;
   mimeType: string;
   base64Data: string;
 }) {
-  const baseBody = {
-    contents: [
-      {
-        role: "user",
-        parts: [
-          { text: params.prompt },
-          {
-            inlineData: {
-              mimeType: params.mimeType,
-              data: params.base64Data,
+  return callGeminiWithRetryAndFallback({
+    apiKey: params.apiKey,
+    primaryModel: OCR_MODEL,
+    body: {
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: params.prompt },
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Data,
+              },
             },
-          },
-        ],
-      },
-    ],
-  };
-
-  // First try with minimal thinkingLevel for maximum speed on gemini-3.5-flash-lite
-  const fastResponse = await fetch(params.endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...baseBody,
+          ],
+        },
+      ],
       generationConfig: {
         responseMimeType: "application/json",
         thinkingConfig: {
           thinkingLevel: "minimal",
         },
       },
-    }),
+    },
   });
-
-  if (fastResponse.ok) {
-    return fastResponse;
-  }
-
-  // If thinkingConfig is rejected with 400 by the endpoint/model, retry cleanly without it
-  if (fastResponse.status === 400) {
-    const errPreview = await fastResponse.clone().text();
-    if (/thinking/i.test(errPreview)) {
-      return fetch(params.endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...baseBody,
-          generationConfig: {
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-    }
-  }
-
-  return fastResponse;
 }
 
 export async function POST(request: Request) {
@@ -216,15 +189,11 @@ export async function POST(request: Request) {
   const fileName = body.fileName || "uploaded_image";
   const prompt = buildStrictPrompt(fileName);
 
-  const ocrEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${OCR_MODEL}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
-
   try {
     // Run OCR extraction AND Nano Banana image restoration in PARALLEL
-    const [geminiResponse, enhanceResult] = await Promise.all([
+    const [geminiCall, enhanceResult] = await Promise.all([
       callGeminiOcr({
-        endpoint: ocrEndpoint,
+        apiKey,
         prompt,
         mimeType,
         base64Data,
@@ -242,6 +211,9 @@ export async function POST(request: Request) {
             apiKey,
           }),
     ]);
+
+    const geminiResponse = geminiCall.response;
+    const modelUsed = geminiCall.modelUsed;
 
     if (!geminiResponse.ok) {
       const errorText = await geminiResponse.text();
@@ -392,7 +364,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       analysis: result,
       processingTime,
-      model: OCR_MODEL,
+      model: modelUsed,
       enhancedImageUrl: useAiEnhanced ? enhanceResult.enhancedDataUrl : null,
       enhancedBy: useAiEnhanced ? "nano_banana" : "canvas",
       enhanceModel: useAiEnhanced ? enhanceResult.modelUsed : null,

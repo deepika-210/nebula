@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { AudioEntities, AudioSegment } from "@/lib/recordTypes";
+import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
 
 const AUDIO_MODEL = "gemini-3.5-flash-lite";
 
@@ -151,15 +152,11 @@ STRICT RULES:
 5. "detectedIssues": list real audio quality observations (e.g., "Background hum", "Low vocal volume", "Clipping", "Room echo", or [] if clean).
 6. "accuracy": honest integer 0-100 reflecting intelligibility and transcription confidence.`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${AUDIO_MODEL}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
-
   try {
-    const geminiResponse = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const geminiCall = await callGeminiWithRetryAndFallback({
+      apiKey,
+      primaryModel: AUDIO_MODEL,
+      body: {
         contents: [
           {
             role: "user",
@@ -177,8 +174,10 @@ STRICT RULES:
         generationConfig: {
           responseMimeType: "application/json",
         },
-      }),
+      },
     });
+    const geminiResponse = geminiCall.response;
+    const modelUsed = geminiCall.modelUsed;
 
     if (!geminiResponse.ok) {
       const errorText = await geminiResponse.text();
@@ -317,7 +316,7 @@ STRICT RULES:
         accuracy,
       },
       processingTime,
-      model: AUDIO_MODEL,
+      model: modelUsed,
     });
   } catch (error) {
     console.error("POST /api/analyze-audio error:", error);
