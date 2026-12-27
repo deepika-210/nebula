@@ -148,7 +148,7 @@ export async function createRecord(input: CreateRecordInput): Promise<DbRecord> 
 
   const ext = input.fileName.split(".").pop()?.toUpperCase() || "FILE";
   const contentType =
-    input.contentType ??
+    input.contentType ||
     (category === "Failed"
       ? "Executable / Blocked"
       : category === "Images"
@@ -160,7 +160,7 @@ export async function createRecord(input: CreateRecordInput): Promise<DbRecord> 
             : `Document / ${ext}`);
 
   const pipelineType =
-    input.pipelineType ??
+    input.pipelineType ||
     (category === "Failed"
       ? "Ingest Guardrail (src/ingest.py)"
       : category === "Images"
@@ -172,7 +172,7 @@ export async function createRecord(input: CreateRecordInput): Promise<DbRecord> 
             : "Document Parser + OCR");
 
   const availability =
-    input.availability ??
+    input.availability ||
     (input.status === "Failed"
       ? "Unsupported/executable MIME type blocked"
       : category === "Audio" && typeof input.accuracy === "number"

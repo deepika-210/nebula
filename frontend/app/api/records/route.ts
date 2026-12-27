@@ -6,6 +6,13 @@ import {
   type CreateRecordInput,
 } from "@/lib/db";
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function GET() {
   try {
     const records = await readAllRecords();
@@ -13,8 +20,9 @@ export async function GET() {
     return NextResponse.json({ records, kpis });
   } catch (error) {
     console.error("GET /api/records failed:", error);
+    const message = getErrorMessage(error, "Failed to load records from database.");
     return NextResponse.json(
-      { error: "Failed to load records from database." },
+      { error: message },
       { status: 500 }
     );
   }
@@ -81,8 +89,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ record, kpis }, { status: 201 });
   } catch (error) {
     console.error("POST /api/records failed:", error);
+    const message = getErrorMessage(error, "Failed to save record to database.");
     return NextResponse.json(
-      { error: "Failed to save record to database." },
+      { error: message },
       { status: 500 }
     );
   }

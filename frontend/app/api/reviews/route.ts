@@ -44,6 +44,13 @@ function serializeReview(doc: Record<string, unknown>): StoredReview {
   };
 }
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function GET() {
   try {
     await connectToDatabase();
@@ -58,7 +65,7 @@ export async function GET() {
   } catch (error) {
     console.error("GET /api/reviews failed:", error);
     return NextResponse.json(
-      { error: "Failed to load reviews." },
+      { error: getErrorMessage(error, "Failed to load reviews.") },
       { status: 500 }
     );
   }
@@ -105,7 +112,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("POST /api/reviews failed:", error);
     return NextResponse.json(
-      { error: "Failed to save review." },
+      { error: getErrorMessage(error, "Failed to save review.") },
       { status: 500 }
     );
   }

@@ -8,6 +8,13 @@ import {
 } from "@/lib/db";
 import type { DbRecord } from "@/lib/recordTypes";
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
@@ -22,7 +29,7 @@ export async function GET(
   } catch (error) {
     console.error("GET /api/records/[id] failed:", error);
     return NextResponse.json(
-      { error: "Failed to load record from database." },
+      { error: getErrorMessage(error, "Failed to load record from database.") },
       { status: 500 }
     );
   }
@@ -56,7 +63,7 @@ export async function PATCH(
   } catch (error) {
     console.error("PATCH /api/records/[id] failed:", error);
     return NextResponse.json(
-      { error: "Failed to update record in database." },
+      { error: getErrorMessage(error, "Failed to update record in database.") },
       { status: 500 }
     );
   }
@@ -77,7 +84,7 @@ export async function DELETE(
   } catch (error) {
     console.error("DELETE /api/records/[id] failed:", error);
     return NextResponse.json(
-      { error: "Failed to delete record from database." },
+      { error: getErrorMessage(error, "Failed to delete record from database.") },
       { status: 500 }
     );
   }
