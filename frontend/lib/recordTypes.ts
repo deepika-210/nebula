@@ -83,3 +83,59 @@ export interface WorkspaceKpis {
   avgProcessingTime: number | null;
   overallAccuracy: number | null;
 }
+
+export interface CategoryCounts {
+  images: number;
+  audio: number;
+  docs: number;
+  failed: number;
+}
+
+export function computeKpis(records: DbRecord[]): WorkspaceKpis {
+  const totalProcessed = records.length;
+  const timed = records.filter(
+    (r) =>
+      r.status === "Completed" &&
+      typeof r.processingTime === "number" &&
+      r.processingTime > 0
+  );
+  const scored = records.filter(
+    (r) =>
+      r.status === "Completed" &&
+      typeof r.accuracy === "number" &&
+      r.accuracy > 0
+  );
+
+  const avgProcessingTime =
+    timed.length > 0
+      ? Number(
+          (
+            timed.reduce((sum, r) => sum + r.processingTime, 0) / timed.length
+          ).toFixed(1)
+        )
+      : null;
+
+  const overallAccuracy =
+    scored.length > 0
+      ? Number(
+          (
+            scored.reduce((sum, r) => sum + (r.accuracy ?? 0), 0) / scored.length
+          ).toFixed(1)
+        )
+      : null;
+
+  return {
+    totalProcessed,
+    avgProcessingTime,
+    overallAccuracy,
+  };
+}
+
+export function computeCategoryCounts(records: DbRecord[]): CategoryCounts {
+  return {
+    images: records.filter((r) => r.category === "Images").length,
+    audio: records.filter((r) => r.category === "Audio").length,
+    docs: records.filter((r) => r.category === "Documents").length,
+    failed: records.filter((r) => r.category === "Failed").length,
+  };
+}

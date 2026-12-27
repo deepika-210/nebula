@@ -16,7 +16,13 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
-import type { DbRecord, WorkspaceKpis } from "@/lib/recordTypes";
+import {
+  computeCategoryCounts,
+  computeKpis,
+  type CategoryCounts,
+  type DbRecord,
+  type WorkspaceKpis,
+} from "@/lib/recordTypes";
 
 interface ReviewItem {
   id: string;
@@ -113,11 +119,16 @@ function formatReviewDate(iso: string): string {
 }
 
 export function OverviewWorkspace({ children }: { children?: ReactNode }) {
-  const [records, setRecords] = useState<DbRecord[]>([]);
   const [kpis, setKpis] = useState<WorkspaceKpis>({
     totalProcessed: 0,
     avgProcessingTime: null,
     overallAccuracy: null,
+  });
+  const [counts, setCounts] = useState<CategoryCounts>({
+    images: 0,
+    audio: 0,
+    docs: 0,
+    failed: 0,
   });
   const [statsLoaded, setStatsLoaded] = useState(false);
 
@@ -145,49 +156,12 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           const data = (await recordsRes.json()) as {
             records?: DbRecord[];
             kpis?: WorkspaceKpis;
+            counts?: CategoryCounts;
           };
           if (active) {
             const list = Array.isArray(data.records) ? data.records : [];
-            setRecords(list);
-            if (data.kpis && typeof data.kpis.totalProcessed === "number") {
-              setKpis(data.kpis);
-            } else {
-              const timed = list.filter(
-                (r) =>
-                  r.status === "Completed" &&
-                  typeof r.processingTime === "number" &&
-                  r.processingTime > 0
-              );
-              const scored = list.filter(
-                (r) =>
-                  r.status === "Completed" &&
-                  typeof r.accuracy === "number" &&
-                  r.accuracy > 0
-              );
-              setKpis({
-                totalProcessed: list.length,
-                avgProcessingTime:
-                  timed.length > 0
-                    ? Number(
-                        (
-                          timed.reduce((sum, r) => sum + r.processingTime, 0) /
-                          timed.length
-                        ).toFixed(1)
-                      )
-                    : null,
-                overallAccuracy:
-                  scored.length > 0
-                    ? Number(
-                        (
-                          scored.reduce(
-                            (sum, r) => sum + (r.accuracy ?? 0),
-                            0
-                          ) / scored.length
-                        ).toFixed(1)
-                      )
-                    : null,
-              });
-            }
+            setKpis(data.kpis ?? computeKpis(list));
+            setCounts(data.counts ?? computeCategoryCounts(list));
           }
         } else {
           console.error("Overview /api/records returned status:", recordsRes.status);
@@ -227,13 +201,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
     };
   }, []);
 
-  const splitCounts = useMemo(() => {
-    const images = records.filter((r) => r.category === "Images").length;
-    const audio = records.filter((r) => r.category === "Audio").length;
-    const docs = records.filter((r) => r.category === "Documents").length;
-    return { images, audio, docs };
-  }, [records]);
-
+  const splitCounts = counts;
   const averages = useMemo(() => computeAverages(reviews), [reviews]);
 
   const handleSubmitReview = async (event: FormEvent) => {
@@ -290,7 +258,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
               Files Processed
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              {statsLoaded ? kpis.totalProcessed : "—"}
+              {statsLoaded ? kpis.totalProcessed : "…"}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               {splitCounts.images} Image &middot; {splitCounts.audio} Audio
@@ -304,9 +272,11 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
               Avg. Confidence
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400">
-              {statsLoaded && kpis.overallAccuracy !== null
-                ? `${kpis.overallAccuracy}%`
-                : "—"}
+              {!statsLoaded
+                ? "…"
+                : kpis.overallAccuracy !== null
+                  ? `${kpis.overallAccuracy}%`
+                  : "—"}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               Live extraction accuracy
@@ -319,9 +289,11 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
               Avg. Process Time
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-              {statsLoaded && kpis.avgProcessingTime !== null
-                ? `${kpis.avgProcessingTime}s`
-                : "—"}
+              {!statsLoaded
+                ? "…"
+                : kpis.avgProcessingTime !== null
+                  ? `${kpis.avgProcessingTime}s`
+                  : "—"}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               Parallel Gemini pipeline

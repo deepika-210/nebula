@@ -2,6 +2,7 @@ import { connection, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import {
+  computeCategoryCounts,
   computeKpis,
   createRecord,
   readAllRecords,
@@ -20,8 +21,9 @@ export async function GET() {
   try {
     const records = await readAllRecords();
     const kpis = computeKpis(records);
+    const counts = computeCategoryCounts(records);
     return NextResponse.json(
-      { records, kpis },
+      { records, kpis, counts },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",

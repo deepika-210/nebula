@@ -1,19 +1,25 @@
 import crypto from "node:crypto";
 import { connectToDatabase } from "@/lib/mongodb";
 import { RecordModel, serializeRecord } from "@/models/Record";
-import type {
-  AnalyzedLineItem,
-  AudioEntities,
-  AudioSegment,
-  DbRecord,
-  DetectedType,
-  WorkspaceKpis,
+import {
+  computeCategoryCounts,
+  computeKpis,
+  type AnalyzedLineItem,
+  type AudioEntities,
+  type AudioSegment,
+  type CategoryCounts,
+  type DbRecord,
+  type DetectedType,
+  type WorkspaceKpis,
 } from "./recordTypes";
+
+export { computeCategoryCounts, computeKpis };
 
 export type {
   AnalyzedLineItem,
   AudioEntities,
   AudioSegment,
+  CategoryCounts,
   DbRecord,
   DetectedType,
   WorkspaceKpis,
@@ -30,52 +36,18 @@ function sanitizeMediaUrl(url: string | null | undefined): string | null {
   return url;
 }
 
-export async function readAllRecords(): Promise<DbRecord[]> {
+export async function readAllRecords(options?: {
+  includeMedia?: boolean;
+}): Promise<DbRecord[]> {
   await connectToDatabase();
-  const docs = await RecordModel.find({})
-    .sort({ createdAt: -1 })
-    .lean<Record<string, unknown>[]>();
+  const query = RecordModel.find({}).sort({ createdAt: -1 });
+  // Exclude large base64 data URLs from list responses so /api/records stays tiny and fast.
+  // Individual record lookups (getRecordById) still return full media for /compare.
+  if (!options?.includeMedia) {
+    query.select("-originalImageUrl -enhancedImageUrl -audioUrl");
+  }
+  const docs = await query.lean<Record<string, unknown>[]>();
   return docs.map((doc) => serializeRecord(doc));
-}
-
-export function computeKpis(records: DbRecord[]): WorkspaceKpis {
-  const totalProcessed = records.length;
-  const timed = records.filter(
-    (r) =>
-      r.status === "Completed" &&
-      typeof r.processingTime === "number" &&
-      r.processingTime > 0
-  );
-  const scored = records.filter(
-    (r) =>
-      r.status === "Completed" &&
-      typeof r.accuracy === "number" &&
-      r.accuracy > 0
-  );
-
-  const avgProcessingTime =
-    timed.length > 0
-      ? Number(
-          (
-            timed.reduce((sum, r) => sum + r.processingTime, 0) / timed.length
-          ).toFixed(1)
-        )
-      : null;
-
-  const overallAccuracy =
-    scored.length > 0
-      ? Number(
-          (
-            scored.reduce((sum, r) => sum + (r.accuracy ?? 0), 0) / scored.length
-          ).toFixed(1)
-        )
-      : null;
-
-  return {
-    totalProcessed,
-    avgProcessingTime,
-    overallAccuracy,
-  };
 }
 
 export interface CreateRecordInput {
