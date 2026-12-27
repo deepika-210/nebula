@@ -52,7 +52,7 @@ const IroAssistantContext = createContext<IroAssistantContextValue>({
 const QUICK_TOPICS = [
   {
     label: "About",
-    prompt: "Tell me about ScanAndSpeak and the team.",
+    prompt: "Tell me about NEXORA and the team.",
     icon: Info,
   },
   {
@@ -81,7 +81,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: "welcome",
     role: "assistant",
-    text: "Hi! I'm IRO AI — connected to ScanAndSpeak's live knowledge base & database.\n\nAsk me about the team, supported data types, skills, tech stack, backend terms (e.g. warpPerspective, Otsu, diarization), file limits, or real-time stats!",
+    text: "Hi! I'm IRO AI — connected to NEXORA's live knowledge base & database.\n\nAsk me about the team, supported data types, skills, tech stack, backend terms (e.g. warpPerspective, Otsu, diarization), file limits, or real-time stats!",
   },
 ];
 
@@ -167,7 +167,7 @@ function IroFloatingWidget() {
 
     const storageKey =
       currentKnowledge?.liveStatsConfig.reviewsStorageKey ??
-      "scanandspeak-feedback";
+      "nexora-feedback";
     const localReviews = readLocalReviews(storageKey);
 
     // Try grounded Gemini route first (falls back cleanly inside /api/iro)
@@ -272,7 +272,7 @@ function IroFloatingWidget() {
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  ScanAndSpeak Knowledge Assistant
+                  NEXORA Knowledge Assistant
                 </p>
               </div>
             </div>
@@ -343,7 +343,7 @@ function IroFloatingWidget() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask IRO AI about ScanAndSpeak..."
+              placeholder="Ask IRO AI about NEXORA..."
               className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder-slate-400 outline-none transition-colors focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-blue-400"
             />
             <button

@@ -74,7 +74,7 @@ export function CompressionModal({
             <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               Your selected file is larger than 25 MB. Use the integrated online
               compressor below to reduce its size and continue uploading
-              directly inside ScanAndSpeak.
+              directly inside NEXORA.
             </p>
           </div>
           <button

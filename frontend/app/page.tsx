@@ -41,27 +41,27 @@ const HOW_IT_WORKS_CARDS = [
 export default function HomePage() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-      {/* Clean, proportional ScanAndSpeak logo */}
-      <div className="mb-5 rounded-3xl border border-blue-100 bg-white p-2 shadow-[0_14px_38px_-10px_rgba(37,99,235,0.2)] dark:border-blue-500/30 dark:bg-slate-900">
+      {/* Clean, proportional NEXORA logo */}
+      <div className="mb-5 rounded-3xl border border-blue-100 bg-white px-6 py-4 shadow-[0_14px_38px_-10px_rgba(37,99,235,0.2)] dark:border-slate-700/80 dark:shadow-[0_16px_42px_-12px_rgba(59,130,246,0.3)]">
         <Image
-          src="/logo.png"
-          alt="ScanAndSpeak"
-          width={80}
-          height={80}
+          src="/nexora-logo.png"
+          alt="NEXORA — Turn Any Input into Intelligence"
+          width={1408}
+          height={782}
           priority
-          className="h-16 w-16 rounded-2xl object-contain sm:h-20 sm:w-20"
+          className="h-auto w-56 object-contain sm:w-72"
         />
       </div>
 
       {/* Main Hero Heading */}
       <h1 className="max-w-4xl text-center text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[46px] lg:leading-[1.15] dark:text-white">
-        Turn Messy Receipts &amp; Noisy Audio into Clear Data
+        Turn Any Input into Intelligence
       </h1>
 
       {/* Subheadline */}
       <p className="mt-4 max-w-2xl text-center text-base font-medium text-slate-600 sm:text-[18px] dark:text-slate-300">
-        Unified dual-track AI that transforms blurry scans, crumpled bills, and
-        noisy recordings into verified, structured outputs.
+        Unified dual-track AI by NEXORA that transforms blurry scans, crumpled
+        bills, and noisy recordings into verified, structured outputs.
       </p>
 
       {/* Primary Action CTAs */}
@@ -83,10 +83,10 @@ export default function HomePage() {
 
       {/* Live Stats Strip → How It Works → Before vs. After Showcase → Ratings & Reviews (#reviews) */}
       <OverviewWorkspace>
-        <section aria-label="How ScanAndSpeak Works" className="mt-12 w-full">
+        <section aria-label="How NEXORA Works" className="mt-12 w-full">
           <div className="mb-6 text-center">
             <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
-              How ScanAndSpeak Works
+              How NEXORA Works
             </h2>
             <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
               Three clear steps from raw capture to export-ready data.

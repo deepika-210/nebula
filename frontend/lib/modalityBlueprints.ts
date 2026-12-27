@@ -1337,7 +1337,7 @@ export const MODALITY_BLUEPRINTS: ModalityBlueprint[] = [
     pipelineSteps: makeSteps(
       "Capture structured key-value input fields from user.",
       "Normalize date, currency, and numeric decimals.",
-      "Map fields into canonical ScanAndSpeak JSON schema.",
+      "Map fields into canonical NEXORA JSON schema.",
       "Verify arithmetic consistency and completeness.",
       "Persist entry in records.json for CSV/JSON export.",
       [40, 50, 60, 45, 55]

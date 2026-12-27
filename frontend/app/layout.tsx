@@ -21,11 +21,11 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ScanAndSpeak — Clear Document & Audio AI",
+  title: "NEXORA — Turn Any Input into Intelligence",
   description:
-    "Turn crumpled receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
+    "Turn Any Input into Intelligence. Turn crumpled receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
   icons: {
-    icon: "/logo.png",
+    icon: "/icon.png",
   },
 };
 

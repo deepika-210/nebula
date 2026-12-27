@@ -22,7 +22,7 @@ const TEAM_MEMBERS = [
     name: "Samar Varshney",
     initials: "SV",
     role: "Project Lead & Full-Stack Architecture",
-    bio: "Led the ScanAndSpeak architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and persistent local database.",
+    bio: "Led the NEXORA architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and MongoDB Atlas persistence.",
     skills: [
       "Next.js",
       "TypeScript",
@@ -174,11 +174,11 @@ export function AboutWorkspace() {
         </div>
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-            About Us &mdash; Team ScanAndSpeak
+            About Us &mdash; Team NEXORA
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
             The innovators, benchmarked datasets, and architecture behind
-            ScanAndSpeak: turning messy receipts and noisy audio into verified
+            NEXORA: Turn Any Input into Intelligence &mdash; turning messy receipts and noisy audio into verified
             structured data.
           </p>
         </div>
@@ -226,11 +226,11 @@ export function AboutWorkspace() {
         </div>
       </section>
 
-      {/* Meet Team ScanAndSpeak */}
+      {/* Meet Team NEXORA */}
       <section className="space-y-4">
         <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-slate-900 dark:text-white">
           <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          Meet Team ScanAndSpeak
+          Meet Team NEXORA
         </h2>
 
         <div className="focus-group grid grid-cols-1 gap-5 md:grid-cols-3">
@@ -442,7 +442,7 @@ export function AboutWorkspace() {
               href="/#reviews"
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
             >
-              Rate ScanAndSpeak on Overview
+              Rate NEXORA on Overview
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>

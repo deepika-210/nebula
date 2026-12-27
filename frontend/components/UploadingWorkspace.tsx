@@ -1101,7 +1101,7 @@ export function UploadingWorkspace() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "scanandspeak_records_export.csv";
+    link.download = "nexora_records_export.csv";
     link.click();
     URL.revokeObjectURL(url);
     pushToast("success", `Exported ${filteredRecords.length} rows to CSV.`);

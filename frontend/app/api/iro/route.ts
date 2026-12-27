@@ -114,7 +114,7 @@ export async function POST(request: Request) {
     }
 
     const systemPrompt = [
-      "You are Iro, the concise, accurate AI assistant for ScanAndSpeak (NEBULA Problem Statement).",
+      "You are Iro, the concise, accurate AI assistant for NEXORA (Turn Any Input into Intelligence — NEBULA Problem Statement).",
       "Answer strictly from the provided JSON knowledge base and live metrics below.",
       "Never invent fake scan counts, ratings, or benchmarks. If a metric is null or 0, state that honestly.",
       "Keep answers clear, structured with short bullets when helpful, and under 140 words.",

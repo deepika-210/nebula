@@ -77,13 +77,11 @@ export function Navbar() {
         <div className="flex shrink-0 items-center gap-3">
           <Link
             href="/"
-            className="flex items-center gap-2.5 transition-opacity hover:opacity-90"
+            className="flex items-center gap-2 transition-opacity hover:opacity-90"
             onClick={() => setMobileOpen(false)}
+            aria-label="NEXORA Home"
           >
-            <NebulaLogo size={32} />
-            <span className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-white">
-              Scan<span className="text-blue-600 dark:text-blue-400">And</span>Speak
-            </span>
+            <NebulaLogo variant="navbar" />
           </Link>
           <TeamNebulaPill className="hidden sm:inline-flex" />
         </div>

@@ -35,7 +35,7 @@ interface ReviewAverages {
   usability: number | null;
 }
 
-const FEEDBACK_STORAGE_KEY = "scanandspeak-feedback";
+const FEEDBACK_STORAGE_KEY = "nexora-feedback";
 
 const RAW_WAVEFORM_BARS = [
   14, 28, 18, 40, 26, 48, 30, 52, 24, 44, 34, 56, 22, 38, 46, 26, 50, 32, 20,
@@ -298,7 +298,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
               Before vs. After Showcase
             </h2>
             <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
-              A quick preview of how ScanAndSpeak restores noisy captures into
+              A quick preview of how NEXORA restores noisy captures into
               structured output.
             </p>
           </div>
@@ -503,7 +503,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
                 Leave a Review
               </h3>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Rate your experience testing ScanAndSpeak&apos;s dual-track
+                Rate your experience testing NEXORA&apos;s dual-track
                 pipeline.
               </p>
 

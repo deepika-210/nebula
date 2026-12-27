@@ -49,14 +49,9 @@ export default function LoginPage() {
       <div className="nebula-auth-card w-full max-w-[460px] rounded-2xl border border-slate-200/90 px-7 py-9 sm:px-10 sm:py-10 dark:border-slate-700/80">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <div className="flex items-center gap-2.5">
-            <NebulaLogo size={38} />
-            <span className="text-[23px] font-bold tracking-tight text-slate-900 dark:text-white">
-              Scan<span className="text-blue-600 dark:text-blue-400">And</span>Speak
-            </span>
-          </div>
-          <p className="mt-1.5 text-[10.5px] font-semibold tracking-[0.12em] text-slate-500 uppercase dark:text-slate-400">
-            Powered by Dual-Track AI &bull; NEBULA Problem Statement
+          <NebulaLogo variant="navbar" className="px-3.5 py-2" />
+          <p className="mt-2.5 text-[10.5px] font-semibold tracking-[0.12em] text-slate-500 uppercase dark:text-slate-400">
+            Turn Any Input into Intelligence &bull; NEBULA Problem Statement
           </p>
         </div>
 
