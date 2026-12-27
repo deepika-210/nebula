@@ -10,6 +10,11 @@ interface AnalyzeRequestBody {
   skipEnhance?: boolean;
 }
 
+interface SummaryField {
+  label: string;
+  value: string;
+}
+
 interface GeminiAnalysisResult {
   isDocumentOrReceipt: boolean;
   detectedType: DetectedType;
@@ -19,6 +24,7 @@ interface GeminiAnalysisResult {
   billNo: string | null;
   currency: string | null;
   lineItems: AnalyzedLineItem[];
+  summary_fields: SummaryField[];
   subtotal: number | null;
   tax: number | null;
   total: number | null;
@@ -88,6 +94,9 @@ function buildStrictPrompt(fileName: string): string {
   "lineItems": [
     { "item": string, "qty": number, "price": number, "confidence": number }
   ],
+  "summary_fields": [
+    { "label": string, "value": string }
+  ],
   "subtotal": number | null,
   "tax": number | null,
   "total": number | null,
@@ -105,12 +114,13 @@ STRICT ACTUAL-TEXT RULES:
    - Transcribe ONLY text actually visible on the receipt/document. NEVER invent, guess, or fabricate store names, items, or prices.
    - Thoroughly scan the ENTIRE receipt (top header, middle, bottom footer, and printed timestamps) for BOTH "date" and "time" in ANY format (e.g., DD/MM/YYYY, MM-DD-YY, Dec 17, 2026, 2026-12-17, 14:32, 2:15 PM). Return null ONLY if genuinely absent.
    - Pair every line item with its EXACT corresponding price on the same horizontal row. Ignore sub-descriptions, modifiers, or promo notes that have no price on their line.
-   - Extract numeric "subtotal", "tax", and "total" values exactly as printed (null if absent). Check internally whether subtotal + tax equals total; note any mismatch or unreadable digit in "detectedIssues".
+   - Extract numeric "subtotal", "tax", and "total" values ONLY if actually printed on the receipt (null if absent). Do NOT invent or assume tax/subtotal. Check internally whether subtotal + tax equals total when all three exist; note any mismatch or unreadable digit in "detectedIssues".
+   - "summary_fields": Capture EVERY summary, payment, total, count, and metadata row actually printed on the receipt using its exact printed label and value (preserving formatting like commas/currency), for example: "Sub Total", "Total Sales", "Total Items", "Tax", "Discount", "Service Charge", "Cash", "Card", "Change", "Queue No", "Bill No", "Receipt No", "Table No", etc. Omit any field that is NOT printed on the receipt — NEVER include null, empty, or assumed rows.
    - Set realistic integer "confidence" scores (0-100) per item and overall "accuracy" (0-100) based on actual legibility.
    - "currency" should be the visible symbol or ISO code (e.g., "USD", "INR", "EUR", "$", "₹") or null.
    - "summary": 1-2 crisp factual sentences describing the actual document.
 3. If isDocumentOrReceipt is false:
-   - MUST return: "merchant": null, "date": null, "time": null, "billNo": null, "currency": null, "lineItems": [], "subtotal": null, "tax": null, "total": null.
+   - MUST return: "merchant": null, "date": null, "time": null, "billNo": null, "currency": null, "lineItems": [], "summary_fields": [], "subtotal": null, "tax": null, "total": null.
    - "summary": accurately describe what is actually in the image.
    - "qualityNotes": note lighting, focus/blur, sharpness, and framing.
    - "detectedIssues": list visual observations (e.g., "Not a receipt/document", "Low lighting").
@@ -293,6 +303,51 @@ export async function POST(request: Request) {
             .filter((x): x is AnalyzedLineItem => x !== null)
         : [];
 
+    const summaryFields: SummaryField[] = [];
+    if (isDoc) {
+      const seenLabels = new Set<string>();
+      const pushField = (rawLabel: unknown, rawValue: unknown) => {
+        const label = toNullableString(rawLabel);
+        let value: string | null = null;
+        if (typeof rawValue === "string") {
+          value = rawValue.trim();
+        } else if (typeof rawValue === "number" && Number.isFinite(rawValue)) {
+          value = String(rawValue);
+        }
+        if (!label || !value) return;
+        const lowerVal = value.toLowerCase();
+        if (
+          lowerVal === "null" ||
+          lowerVal === "none" ||
+          lowerVal === "n/a" ||
+          value === "—" ||
+          value === "-"
+        ) {
+          return;
+        }
+        const key = label.toLowerCase();
+        if (seenLabels.has(key)) return;
+        seenLabels.add(key);
+        summaryFields.push({ label, value });
+      };
+
+      if (Array.isArray(parsed.summary_fields)) {
+        for (const entry of parsed.summary_fields) {
+          const obj = (entry ?? {}) as Record<string, unknown>;
+          pushField(obj.label, obj.value);
+        }
+      } else if (
+        parsed.summary_fields &&
+        typeof parsed.summary_fields === "object"
+      ) {
+        for (const [key, val] of Object.entries(
+          parsed.summary_fields as Record<string, unknown>
+        )) {
+          pushField(key, val);
+        }
+      }
+    }
+
     const subtotal = isDoc ? toNullableNumber(parsed.subtotal) : null;
     const tax = isDoc ? toNullableNumber(parsed.tax) : null;
     const total = isDoc ? toNullableNumber(parsed.total) : null;
@@ -336,6 +391,7 @@ export async function POST(request: Request) {
       billNo: isDoc ? toNullableString(parsed.billNo) : null,
       currency: isDoc ? toNullableString(parsed.currency) : null,
       lineItems,
+      summary_fields: summaryFields,
       subtotal,
       tax,
       total,
