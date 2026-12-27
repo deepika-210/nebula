@@ -1,4 +1,6 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/authOptions";
 import {
   computeKpis,
   createRecord,
@@ -14,21 +16,37 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 export async function GET() {
+  await connection();
   try {
     const records = await readAllRecords();
     const kpis = computeKpis(records);
-    return NextResponse.json({ records, kpis });
+    return NextResponse.json(
+      { records, kpis },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("GET /api/records failed:", error);
-    const message = getErrorMessage(error, "Failed to load records from database.");
-    return NextResponse.json(
-      { error: message },
-      { status: 500 }
+    const message = getErrorMessage(
+      error,
+      "Failed to load records from database."
     );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) {
+    return NextResponse.json(
+      { error: "Unauthorized. Please sign in with Google to save records." },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = (await request.json()) as Partial<CreateRecordInput>;
     if (!body.fileName || typeof body.fileName !== "string") {
@@ -82,17 +100,17 @@ export async function POST(request: Request) {
         ? body.waveformPeaks
         : [],
       extractedJson: body.extractedJson ?? {},
-      userEmail: typeof body.userEmail === "string" ? body.userEmail : null,
+      userEmail: session.user.email ?? null,
     });
 
     const kpis = computeKpis(await readAllRecords());
     return NextResponse.json({ record, kpis }, { status: 201 });
   } catch (error) {
     console.error("POST /api/records failed:", error);
-    const message = getErrorMessage(error, "Failed to save record to database.");
-    return NextResponse.json(
-      { error: message },
-      { status: 500 }
+    const message = getErrorMessage(
+      error,
+      "Failed to save record to database."
     );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

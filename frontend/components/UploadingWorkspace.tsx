@@ -11,7 +11,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 import {
   AlertCircle,
   Archive,
@@ -35,6 +35,7 @@ import {
   HardDrive,
   Info,
   Loader2,
+  Lock,
   Mic,
   ReceiptText,
   Search,
@@ -61,6 +62,8 @@ import { RecordDetailModal } from "./RecordDetailModal";
 import { CameraModal } from "./CameraModal";
 import { AudioRecorderModal } from "./AudioRecorderModal";
 import { GoogleDriveModal } from "./GoogleDriveModal";
+import { GoogleIcon } from "./GoogleIcon";
+import { NebulaLogo } from "./NebulaLogo";
 import { useUploadedFiles } from "./UploadedFilesProvider";
 import { compressImageForUpload } from "@/lib/imageEnhancer";
 import { decodeAudioWaveform } from "@/lib/audioUtils";
@@ -140,7 +143,9 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
 
 export function UploadingWorkspace() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
+  const isAuthenticated = status === "authenticated" && Boolean(session?.user);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const { saveImageFile, removePreview } = useUploadedFiles();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
@@ -210,6 +215,7 @@ export function UploadingWorkspace() {
 
   // Load real persisted records and KPIs strictly from GET /api/records
   useEffect(() => {
+    if (!isAuthenticated) return;
     let active = true;
 
     async function fetchInitial() {
@@ -236,7 +242,7 @@ export function UploadingWorkspace() {
     return () => {
       active = false;
     };
-  }, [pushToast]);
+  }, [isAuthenticated, pushToast]);
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
@@ -714,6 +720,7 @@ export function UploadingWorkspace() {
 
   // Global window paste listener (Ctrl+V anywhere outside text inputs)
   useEffect(() => {
+    if (!isAuthenticated) return;
     const handleGlobalPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -762,7 +769,7 @@ export function UploadingWorkspace() {
 
     window.addEventListener("paste", handleGlobalPaste);
     return () => window.removeEventListener("paste", handleGlobalPaste);
-  }, [handleSelectedFile]);
+  }, [handleSelectedFile, isAuthenticated]);
 
   const handleClipboardButtonClick = async () => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -1106,6 +1113,76 @@ export function UploadingWorkspace() {
     URL.revokeObjectURL(url);
     pushToast("success", `Exported ${filteredRecords.length} rows to CSV.`);
   };
+
+  const handleGateGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    try {
+      await signIn("google", { callbackUrl: "/uploading" });
+    } catch {
+      setIsSigningIn(false);
+    }
+  };
+
+  if (status === "loading") {
+    return (
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-3 px-4 py-24 text-sm text-slate-600 dark:text-slate-300">
+        <Loader2 className="h-7 w-7 animate-spin text-blue-600 dark:text-blue-400" />
+        <span>Checking your session...</span>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center px-4 py-16 sm:py-20">
+        <div className="nebula-auth-card w-full rounded-2xl border border-slate-200/90 px-7 py-9 text-center sm:px-10 sm:py-10 dark:border-slate-700/80">
+          <div className="flex flex-col items-center">
+            <NebulaLogo variant="navbar" className="px-3.5 py-2" />
+            <div className="mt-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-400">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Sign in required to upload
+            </h1>
+            <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-600 sm:text-[13.5px] dark:text-slate-300">
+              Please sign in with your Google account to access the NEXORA
+              uploading workspace, run AI extraction, and save records to
+              MongoDB Atlas.
+            </p>
+          </div>
+
+          <div className="mt-7">
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void handleGateGoogleSignIn()}
+              className="flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-slate-300/90 bg-white px-5 py-3.5 text-sm font-semibold text-slate-900 shadow-xs transition-all hover:border-blue-400 hover:bg-slate-50 hover:shadow-md disabled:cursor-wait disabled:opacity-80 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:hover:border-blue-400/70 dark:hover:bg-slate-700/80"
+            >
+              {isSigningIn ? (
+                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+              ) : (
+                <GoogleIcon className="h-5 w-5 shrink-0" />
+              )}
+              <span>
+                {isSigningIn
+                  ? "Opening Google Sign-In..."
+                  : "Sign in with Google"}
+              </span>
+            </button>
+          </div>
+
+          <div className="mt-5">
+            <Link
+              href="/"
+              className="text-xs font-medium text-slate-500 transition-colors hover:text-blue-600 hover:underline dark:text-slate-400 dark:hover:text-blue-400"
+            >
+              &larr; Back to Overview
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">

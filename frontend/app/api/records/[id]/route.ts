@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/authOptions";
 import {
   computeKpis,
   deleteRecordById,
@@ -73,6 +75,14 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) {
+    return NextResponse.json(
+      { error: "Unauthorized. Please sign in with Google." },
+      { status: 401 }
+    );
+  }
+
   try {
     const { id } = await context.params;
     const deleted = await deleteRecordById(id);

@@ -135,20 +135,62 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
 
     async function load() {
       try {
+        const bust = Date.now();
         const [recordsRes, reviewsRes] = await Promise.all([
-          fetch("/api/records", { cache: "no-store" }),
-          fetch("/api/reviews", { cache: "no-store" }),
+          fetch(`/api/records?t=${bust}`, { cache: "no-store" }),
+          fetch(`/api/reviews?t=${bust}`, { cache: "no-store" }),
         ]);
 
         if (recordsRes.ok) {
           const data = (await recordsRes.json()) as {
-            records: DbRecord[];
-            kpis: WorkspaceKpis;
+            records?: DbRecord[];
+            kpis?: WorkspaceKpis;
           };
           if (active) {
-            setRecords(Array.isArray(data.records) ? data.records : []);
-            if (data.kpis) setKpis(data.kpis);
+            const list = Array.isArray(data.records) ? data.records : [];
+            setRecords(list);
+            if (data.kpis && typeof data.kpis.totalProcessed === "number") {
+              setKpis(data.kpis);
+            } else {
+              const timed = list.filter(
+                (r) =>
+                  r.status === "Completed" &&
+                  typeof r.processingTime === "number" &&
+                  r.processingTime > 0
+              );
+              const scored = list.filter(
+                (r) =>
+                  r.status === "Completed" &&
+                  typeof r.accuracy === "number" &&
+                  r.accuracy > 0
+              );
+              setKpis({
+                totalProcessed: list.length,
+                avgProcessingTime:
+                  timed.length > 0
+                    ? Number(
+                        (
+                          timed.reduce((sum, r) => sum + r.processingTime, 0) /
+                          timed.length
+                        ).toFixed(1)
+                      )
+                    : null,
+                overallAccuracy:
+                  scored.length > 0
+                    ? Number(
+                        (
+                          scored.reduce(
+                            (sum, r) => sum + (r.accuracy ?? 0),
+                            0
+                          ) / scored.length
+                        ).toFixed(1)
+                      )
+                    : null,
+              });
+            }
           }
+        } else {
+          console.error("Overview /api/records returned status:", recordsRes.status);
         }
 
         if (reviewsRes.ok) {
@@ -159,16 +201,29 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             setReviews(revData.reviews);
           }
         }
-      } catch {
-        // Keep clean defaults if offline
+      } catch (err) {
+        console.error("Overview live stats fetch failed:", err);
       } finally {
         if (active) setStatsLoaded(true);
       }
     }
 
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void load();
+      }
+    };
+    const handleFocus = () => {
+      void load();
+    };
+
     void load();
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       active = false;
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 

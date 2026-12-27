@@ -1,7 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, AudioLines, Columns2, ScanText } from "lucide-react";
+import { AudioLines, Columns2, ScanText } from "lucide-react";
 import { OverviewWorkspace } from "@/components/OverviewWorkspace";
+import { StartUploadingButton } from "@/components/StartUploadingButton";
 
 const HOW_IT_WORKS_CARDS = [
   {
@@ -66,13 +67,7 @@ export default function HomePage() {
 
       {/* Primary Action CTAs */}
       <div className="focus-group-subtle mt-7 flex flex-wrap items-center justify-center gap-3">
-        <Link
-          href="/uploading"
-          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-colors hover:bg-blue-700"
-        >
-          Start Uploading
-          <ArrowRight className="h-4 w-4" />
-        </Link>
+        <StartUploadingButton />
         <Link
           href="/feature-summary"
           className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
