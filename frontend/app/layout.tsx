@@ -54,7 +54,20 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-full font-sans antialiased">
+      <body className="relative min-h-full font-sans antialiased">
+        <video
+          src="/bg-animation.mp4"
+          autoPlay
+          loop
+          muted
+          playsInline
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-20 h-full w-full object-cover opacity-35"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-10 bg-white/40 dark:bg-slate-950/60"
+        />
         <AuthSessionProvider>
           <IroAssistantProvider>
             <AppShell>{children}</AppShell>

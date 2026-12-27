@@ -53,9 +53,11 @@ body {
   transition: background-color 200ms ease, color 200ms ease;
 }
 
-/* Primary 24px architectural grid canvas */
+/* Primary 24px architectural grid canvas (transparent so looping video shows through) */
 .nebula-grid-bg {
-  background-color: var(--background);
+  position: relative;
+  z-index: 0;
+  background-color: transparent;
   background-image: linear-gradient(
       to right,
       var(--grid-line) 1px,

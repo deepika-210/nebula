@@ -13,7 +13,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { NebulaLogo, TeamNebulaPill } from "./NebulaLogo";
+import { NebulaLogo } from "./NebulaLogo";
 import { GoogleIcon } from "./GoogleIcon";
 import { useTheme } from "./ThemeProvider";
 
@@ -73,8 +73,8 @@ export function Navbar() {
   return (
     <header className="nebula-navbar sticky top-0 z-40 w-full">
       <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Left: Brand Logo + TEAM NEBULA pill */}
-        <div className="flex shrink-0 items-center gap-3">
+        {/* Left: Brand Logo */}
+        <div className="flex shrink-0 items-center">
           <Link
             href="/"
             className="flex items-center gap-2 transition-opacity hover:opacity-90"
@@ -83,7 +83,6 @@ export function Navbar() {
           >
             <NebulaLogo variant="navbar" />
           </Link>
-          <TeamNebulaPill className="hidden sm:inline-flex" />
         </div>
 
         {/* Center: Primary Navigation Links */}
@@ -302,10 +301,6 @@ export function Navbar() {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="mb-2 flex items-center">
-            <TeamNebulaPill />
-          </div>
-
           {isAuthenticated && user && (
             <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/80">
               <div className="flex min-w-0 items-center gap-2.5">
