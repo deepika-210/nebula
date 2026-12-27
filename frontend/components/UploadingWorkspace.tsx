@@ -11,6 +11,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   AlertCircle,
   Archive,
@@ -139,6 +140,7 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
 
 export function UploadingWorkspace() {
   const router = useRouter();
+  const { data: session } = useSession();
   const { saveImageFile, removePreview } = useUploadedFiles();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
@@ -253,10 +255,17 @@ export function UploadingWorkspace() {
 
   const persistRecord = useCallback(
     async (payload: Record<string, unknown>): Promise<DbRecord | null> => {
+      const enrichedPayload = {
+        ...payload,
+        userEmail:
+          typeof payload.userEmail === "string"
+            ? payload.userEmail
+            : (session?.user?.email ?? null),
+      };
       const res = await fetch("/api/records", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(enrichedPayload),
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as {
@@ -273,7 +282,7 @@ export function UploadingWorkspace() {
       setCurrentPage(1);
       return data.record;
     },
-    []
+    [session?.user?.email]
   );
 
   const updateJob = useCallback((jobId: string, patch: Partial<ActiveJob>) => {

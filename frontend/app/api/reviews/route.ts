@@ -1,32 +1,12 @@
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { connectToDatabase } from "@/lib/mongodb";
+import { ReviewModel } from "@/models/Review";
 import type { IroSavedReview } from "@/lib/iroKnowledge";
-
-const DATA_DIR = path.join(process.cwd(), "data");
-const REVIEWS_FILE = path.join(DATA_DIR, "reviews.json");
 
 export interface StoredReview extends IroSavedReview {
   id: string;
   author?: string;
-}
-
-function ensureReviewsFile(): StoredReview[] {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(REVIEWS_FILE)) {
-    fs.writeFileSync(REVIEWS_FILE, "[]", "utf8");
-    return [];
-  }
-  try {
-    const raw = fs.readFileSync(REVIEWS_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredReview[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 function summarize(reviews: StoredReview[]) {
@@ -49,9 +29,28 @@ function clampStar(value: unknown): number {
   return Math.min(5, Math.max(1, Math.round(num)));
 }
 
+function serializeReview(doc: Record<string, unknown>): StoredReview {
+  return {
+    id: String(doc.id ?? doc._id ?? ""),
+    author: typeof doc.author === "string" && doc.author ? doc.author : undefined,
+    overall: Number(doc.overall) || 5,
+    accuracy: Number(doc.accuracy) || 5,
+    usability: Number(doc.usability) || 5,
+    comment: typeof doc.comment === "string" ? doc.comment : "",
+    submittedAt:
+      typeof doc.submittedAt === "string"
+        ? doc.submittedAt
+        : new Date().toISOString(),
+  };
+}
+
 export async function GET() {
   try {
-    const reviews = ensureReviewsFile();
+    await connectToDatabase();
+    const docs = await ReviewModel.find({})
+      .sort({ createdAt: -1 })
+      .lean<Record<string, unknown>[]>();
+    const reviews = docs.map(serializeReview);
     return NextResponse.json(
       { reviews, averages: summarize(reviews) },
       { headers: { "Cache-Control": "no-store" } }
@@ -77,21 +76,30 @@ export async function POST(request: Request) {
 
     const review: StoredReview = {
       id: `rev_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
-      author: typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 60) : undefined,
+      author:
+        typeof body.author === "string" && body.author.trim()
+          ? body.author.trim().slice(0, 60)
+          : undefined,
       overall: clampStar(body.overall),
       accuracy: clampStar(body.accuracy),
       usability: clampStar(body.usability),
       comment:
-        typeof body.comment === "string" ? body.comment.trim().slice(0, 600) : "",
+        typeof body.comment === "string"
+          ? body.comment.trim().slice(0, 600)
+          : "",
       submittedAt: new Date().toISOString(),
     };
 
-    const existing = ensureReviewsFile();
-    const updated = [review, ...existing];
-    fs.writeFileSync(REVIEWS_FILE, JSON.stringify(updated, null, 2), "utf8");
+    await connectToDatabase();
+    await ReviewModel.create(review);
+
+    const docs = await ReviewModel.find({})
+      .sort({ createdAt: -1 })
+      .lean<Record<string, unknown>[]>();
+    const reviews = docs.map(serializeReview);
 
     return NextResponse.json(
-      { review, reviews: updated, averages: summarize(updated) },
+      { review, reviews, averages: summarize(reviews) },
       { status: 201 }
     );
   } catch (error) {

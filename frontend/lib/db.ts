@@ -1,6 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
+import { connectToDatabase } from "@/lib/mongodb";
+import { RecordModel, serializeRecord } from "@/models/Record";
 import type {
   AnalyzedLineItem,
   AudioEntities,
@@ -19,41 +19,23 @@ export type {
   WorkspaceKpis,
 };
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
-const RECORDS_FILE = path.join(DATA_DIR, "records.json");
+// Keep stored inline media URLs safely beneath MongoDB's 16 MB BSON document limit
+const MAX_INLINE_DATA_URL_LENGTH = 10 * 1024 * 1024;
 
-function ensureStorage() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function sanitizeMediaUrl(url: string | null | undefined): string | null {
+  if (!url || typeof url !== "string") return null;
+  if (url.startsWith("data:") && url.length > MAX_INLINE_DATA_URL_LENGTH) {
+    return null;
   }
-  if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(RECORDS_FILE)) {
-    fs.writeFileSync(RECORDS_FILE, "[]", "utf8");
-  }
+  return url;
 }
 
-export function getUploadsDir(): string {
-  ensureStorage();
-  return UPLOADS_DIR;
-}
-
-export function readAllRecords(): DbRecord[] {
-  ensureStorage();
-  try {
-    const raw = fs.readFileSync(RECORDS_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as DbRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeAllRecords(records: DbRecord[]) {
-  ensureStorage();
-  fs.writeFileSync(RECORDS_FILE, JSON.stringify(records, null, 2), "utf8");
+export async function readAllRecords(): Promise<DbRecord[]> {
+  await connectToDatabase();
+  const docs = await RecordModel.find({})
+    .sort({ createdAt: -1 })
+    .lean<Record<string, unknown>[]>();
+  return docs.map((doc) => serializeRecord(doc));
 }
 
 export function computeKpis(records: DbRecord[]): WorkspaceKpis {
@@ -96,39 +78,6 @@ export function computeKpis(records: DbRecord[]): WorkspaceKpis {
   };
 }
 
-function extensionForMime(mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  if (lower.includes("png")) return "png";
-  if (lower.includes("webp")) return "webp";
-  if (lower.includes("gif")) return "gif";
-  if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg";
-  if (lower.includes("wav")) return "wav";
-  if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
-  if (lower.includes("webm")) return "webm";
-  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
-  if (lower.includes("ogg")) return "ogg";
-  if (lower.includes("flac")) return "flac";
-  return "bin";
-}
-
-function persistDataUrlMedia(
-  dataUrl: string,
-  recordId: string,
-  suffix: "original" | "enhanced" | "audio"
-): string | null {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
-
-  const mimeType = match[1];
-  const base64Body = match[2];
-  const ext = extensionForMime(mimeType);
-  const safeName = `${recordId}_${suffix}.${ext}`;
-  const targetPath = path.join(getUploadsDir(), safeName);
-  const buffer = Buffer.from(base64Body, "base64");
-  fs.writeFileSync(targetPath, buffer);
-  return `/api/uploads/${safeName}`;
-}
-
 export interface CreateRecordInput {
   id?: string;
   fileName: string;
@@ -168,29 +117,20 @@ export interface CreateRecordInput {
   speakersCount?: number | null;
   waveformPeaks?: number[];
   extractedJson?: Record<string, unknown>;
+  userEmail?: string | null;
 }
 
-export function createRecord(input: CreateRecordInput): DbRecord {
-  ensureStorage();
+export async function createRecord(input: CreateRecordInput): Promise<DbRecord> {
+  await connectToDatabase();
+
   const id =
     input.id && /^[a-zA-Z0-9_-]+$/.test(input.id)
       ? input.id
       : `rec_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
-  let originalImageUrl: string | null = input.originalImageUrl ?? null;
-  if (originalImageUrl && originalImageUrl.startsWith("data:image/")) {
-    originalImageUrl = persistDataUrlMedia(originalImageUrl, id, "original");
-  }
-
-  let enhancedImageUrl: string | null = input.enhancedImageUrl ?? null;
-  if (enhancedImageUrl && enhancedImageUrl.startsWith("data:image/")) {
-    enhancedImageUrl = persistDataUrlMedia(enhancedImageUrl, id, "enhanced");
-  }
-
-  let audioUrl: string | null = input.audioUrl ?? null;
-  if (audioUrl && audioUrl.startsWith("data:audio/")) {
-    audioUrl = persistDataUrlMedia(audioUrl, id, "audio");
-  }
+  const originalImageUrl = sanitizeMediaUrl(input.originalImageUrl);
+  const enhancedImageUrl = sanitizeMediaUrl(input.enhancedImageUrl);
+  const audioUrl = sanitizeMediaUrl(input.audioUrl);
 
   const sizeLabel =
     input.sizeLabel ||
@@ -245,7 +185,7 @@ export function createRecord(input: CreateRecordInput): DbRecord {
               ? "General Image"
               : "Processed");
 
-  const record: DbRecord = {
+  const created = await RecordModel.create({
     id,
     fileName: input.fileName,
     mimeType: input.mimeType,
@@ -290,82 +230,49 @@ export function createRecord(input: CreateRecordInput): DbRecord {
       ? input.waveformPeaks
       : [],
     extractedJson: input.extractedJson ?? {},
-    createdAt: new Date().toISOString(),
-  };
+    userEmail: input.userEmail ?? null,
+  });
 
-  const records = readAllRecords();
-  records.unshift(record);
-  writeAllRecords(records);
-
-  return record;
+  return serializeRecord(created.toObject() as unknown as Record<string, unknown>);
 }
 
-export function getRecordById(id: string): DbRecord | null {
-  const records = readAllRecords();
-  return records.find((r) => r.id === id) ?? null;
+export async function getRecordById(id: string): Promise<DbRecord | null> {
+  await connectToDatabase();
+  const doc = await RecordModel.findOne({ id }).lean<Record<string, unknown> | null>();
+  return doc ? serializeRecord(doc) : null;
 }
 
-export function updateRecordById(
+export async function updateRecordById(
   id: string,
   patch: {
     enhancedImageUrl?: string | null;
     enhancedBy?: DbRecord["enhancedBy"];
   }
-): DbRecord | null {
-  const records = readAllRecords();
-  const idx = records.findIndex((r) => r.id === id);
-  if (idx === -1) return null;
+): Promise<DbRecord | null> {
+  await connectToDatabase();
 
-  const existing = records[idx];
-  let nextEnhancedUrl = existing.enhancedImageUrl;
-  if (patch.enhancedImageUrl) {
-    if (patch.enhancedImageUrl.startsWith("data:image/")) {
-      const persisted = persistDataUrlMedia(
-        patch.enhancedImageUrl,
-        id,
-        "enhanced"
-      );
-      if (persisted) nextEnhancedUrl = persisted;
-    } else {
-      nextEnhancedUrl = patch.enhancedImageUrl;
+  const updateFields: Record<string, unknown> = {};
+  if (patch.enhancedImageUrl !== undefined) {
+    const safeUrl = sanitizeMediaUrl(patch.enhancedImageUrl);
+    if (safeUrl !== null || patch.enhancedImageUrl === null) {
+      updateFields.enhancedImageUrl = safeUrl;
     }
   }
-
-  const updated: DbRecord = {
-    ...existing,
-    enhancedImageUrl: nextEnhancedUrl,
-    enhancedBy:
-      patch.enhancedBy !== undefined ? patch.enhancedBy : existing.enhancedBy,
-  };
-  records[idx] = updated;
-  writeAllRecords(records);
-  return updated;
-}
-
-function tryDeleteUploadedFile(url: string | null | undefined) {
-  if (!url || !url.startsWith("/api/uploads/")) return;
-  const filename = path.basename(url);
-  if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return;
-  const filePath = path.join(getUploadsDir(), filename);
-  try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-  } catch {
-    // Ignore cleanup errors
+  if (patch.enhancedBy !== undefined) {
+    updateFields.enhancedBy = patch.enhancedBy;
   }
+
+  const updated = await RecordModel.findOneAndUpdate(
+    { id },
+    { $set: updateFields },
+    { new: true }
+  ).lean<Record<string, unknown> | null>();
+
+  return updated ? serializeRecord(updated) : null;
 }
 
-export function deleteRecordById(id: string): boolean {
-  const records = readAllRecords();
-  const target = records.find((r) => r.id === id);
-  if (!target) return false;
-
-  tryDeleteUploadedFile(target.originalImageUrl);
-  tryDeleteUploadedFile(target.enhancedImageUrl);
-  tryDeleteUploadedFile(target.audioUrl);
-
-  const remaining = records.filter((r) => r.id !== id);
-  writeAllRecords(remaining);
-  return true;
+export async function deleteRecordById(id: string): Promise<boolean> {
+  await connectToDatabase();
+  const result = await RecordModel.deleteOne({ id });
+  return (result.deletedCount ?? 0) > 0;
 }

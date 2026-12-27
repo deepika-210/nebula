@@ -8,7 +8,7 @@ import {
 
 export async function GET() {
   try {
-    const records = readAllRecords();
+    const records = await readAllRecords();
     const kpis = computeKpis(records);
     return NextResponse.json({ records, kpis });
   } catch (error) {
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const record = createRecord({
+    const record = await createRecord({
       id: body.id,
       fileName: body.fileName,
       mimeType: body.mimeType || "application/octet-stream",
@@ -74,9 +74,10 @@ export async function POST(request: Request) {
         ? body.waveformPeaks
         : [],
       extractedJson: body.extractedJson ?? {},
+      userEmail: typeof body.userEmail === "string" ? body.userEmail : null,
     });
 
-    const kpis = computeKpis(readAllRecords());
+    const kpis = computeKpis(await readAllRecords());
     return NextResponse.json({ record, kpis }, { status: 201 });
   } catch (error) {
     console.error("POST /api/records failed:", error);

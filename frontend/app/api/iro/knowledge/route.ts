@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { connection, NextResponse } from "next/server";
 import { computeKpis, readAllRecords } from "@/lib/db";
+import { connectToDatabase } from "@/lib/mongodb";
+import { ReviewModel } from "@/models/Review";
+import { MODALITY_BLUEPRINTS } from "@/lib/modalityBlueprints";
 import type {
   IroKnowledgeBase,
   IroLiveMetrics,
@@ -11,7 +14,6 @@ import type {
 const DATA_DIR = path.join(process.cwd(), "data");
 const KNOWLEDGE_FILE = path.join(DATA_DIR, "iro_knowledge.json");
 const MODALITIES_FILE = path.join(DATA_DIR, "modalities.json");
-const REVIEWS_FILE = path.join(DATA_DIR, "reviews.json");
 
 function readJsonFile<T>(filePath: string): T | null {
   try {
@@ -33,11 +35,30 @@ export async function GET() {
       );
     }
 
-    const records = readAllRecords();
-    const kpis = computeKpis(records);
     const modalities = readJsonFile<unknown[]>(MODALITIES_FILE);
-    const reviews = readJsonFile<IroSavedReview[]>(REVIEWS_FILE) ?? [];
 
+    let records: Awaited<ReturnType<typeof readAllRecords>> = [];
+    let reviews: IroSavedReview[] = [];
+    try {
+      await connectToDatabase();
+      const [dbRecords, dbReviews] = await Promise.all([
+        readAllRecords(),
+        ReviewModel.find({}).sort({ createdAt: -1 }).lean<Record<string, unknown>[]>(),
+      ]);
+      records = dbRecords;
+      reviews = dbReviews.map((doc) => ({
+        overall: Number(doc.overall) || 0,
+        accuracy: Number(doc.accuracy) || 0,
+        usability: Number(doc.usability) || 0,
+        comment: typeof doc.comment === "string" ? doc.comment : "",
+        submittedAt:
+          typeof doc.submittedAt === "string" ? doc.submittedAt : "",
+      }));
+    } catch (dbError) {
+      console.error("MongoDB live metrics unavailable in /api/iro/knowledge:", dbError);
+    }
+
+    const kpis = computeKpis(records);
     const avg = (values: number[]) =>
       values.length > 0
         ? Number((values.reduce((sum, v) => sum + v, 0) / values.length).toFixed(1))
@@ -56,7 +77,7 @@ export async function GET() {
       avgProcessingTime: kpis.avgProcessingTime,
       modalityBlueprintsCount: Array.isArray(modalities)
         ? modalities.length
-        : knowledge.dataTypes.totalModalities,
+        : MODALITY_BLUEPRINTS.length,
       lastProcessedFile: latestRecord?.fileName ?? null,
       lastProcessedAt: latestRecord?.createdAt ?? null,
       reviewsCount: reviews.length,

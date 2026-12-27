@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { computeKpis, readAllRecords } from "@/lib/db";
+import { connectToDatabase } from "@/lib/mongodb";
+import { ReviewModel } from "@/models/Review";
+import { MODALITY_BLUEPRINTS } from "@/lib/modalityBlueprints";
 import {
   answerIroQuery,
   type IroKnowledgeBase,
@@ -12,7 +15,6 @@ import {
 const DATA_DIR = path.join(process.cwd(), "data");
 const KNOWLEDGE_FILE = path.join(DATA_DIR, "iro_knowledge.json");
 const MODALITIES_FILE = path.join(DATA_DIR, "modalities.json");
-const REVIEWS_FILE = path.join(DATA_DIR, "reviews.json");
 const MODEL = "gemini-3.5-flash-lite";
 
 function readJson<T>(filePath: string): T | null {
@@ -24,16 +26,34 @@ function readJson<T>(filePath: string): T | null {
   }
 }
 
-function getLiveSnapshot(): {
+async function getLiveSnapshot(): Promise<{
   knowledge: IroKnowledgeBase | null;
   liveMetrics: IroLiveMetrics;
-} {
+}> {
   const knowledge = readJson<IroKnowledgeBase>(KNOWLEDGE_FILE);
-  const records = readAllRecords();
-  const kpis = computeKpis(records);
   const modalities = readJson<unknown[]>(MODALITIES_FILE);
-  const reviews = readJson<IroSavedReview[]>(REVIEWS_FILE) ?? [];
 
+  let records: Awaited<ReturnType<typeof readAllRecords>> = [];
+  let reviews: IroSavedReview[] = [];
+  try {
+    await connectToDatabase();
+    const [dbRecords, dbReviews] = await Promise.all([
+      readAllRecords(),
+      ReviewModel.find({}).sort({ createdAt: -1 }).lean<Record<string, unknown>[]>(),
+    ]);
+    records = dbRecords;
+    reviews = dbReviews.map((doc) => ({
+      overall: Number(doc.overall) || 0,
+      accuracy: Number(doc.accuracy) || 0,
+      usability: Number(doc.usability) || 0,
+      comment: typeof doc.comment === "string" ? doc.comment : "",
+      submittedAt: typeof doc.submittedAt === "string" ? doc.submittedAt : "",
+    }));
+  } catch (dbError) {
+    console.error("MongoDB live metrics unavailable in /api/iro:", dbError);
+  }
+
+  const kpis = computeKpis(records);
   const avg = (nums: number[]) =>
     nums.length > 0
       ? Number((nums.reduce((sum, n) => sum + n, 0) / nums.length).toFixed(1))
@@ -54,7 +74,7 @@ function getLiveSnapshot(): {
       avgProcessingTime: kpis.avgProcessingTime,
       modalityBlueprintsCount: Array.isArray(modalities)
         ? modalities.length
-        : (knowledge?.dataTypes.totalModalities ?? 21),
+        : (knowledge?.dataTypes.totalModalities ?? MODALITY_BLUEPRINTS.length),
       lastProcessedFile: latestRecord?.fileName ?? null,
       lastProcessedAt: latestRecord?.createdAt ?? null,
       reviewsCount: reviews.length,
@@ -82,7 +102,7 @@ export async function POST(request: Request) {
     const localReviews = Array.isArray(body.localReviews)
       ? body.localReviews
       : [];
-    const { knowledge, liveMetrics } = getLiveSnapshot();
+    const { knowledge, liveMetrics } = await getLiveSnapshot();
     const apiKey = process.env.GEMINI_API_KEY?.trim();
 
     if (!apiKey || !knowledge) {
@@ -150,7 +170,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("POST /api/iro failed:", error);
-    const { knowledge, liveMetrics } = getLiveSnapshot();
+    const { knowledge, liveMetrics } = await getLiveSnapshot();
     return NextResponse.json({
       reply: answerIroQuery("", knowledge, liveMetrics, []),
       source: "knowledge_base",

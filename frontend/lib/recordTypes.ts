@@ -73,7 +73,9 @@ export interface DbRecord {
   speakersCount?: number | null;
   waveformPeaks?: number[];
   extractedJson: Record<string, unknown>;
+  userEmail?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface WorkspaceKpis {
