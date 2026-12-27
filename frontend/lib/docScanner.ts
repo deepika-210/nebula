@@ -16,6 +16,7 @@ interface CvMat {
 interface CvMatVector {
   size: () => number;
   get: (index: number) => CvMat;
+  push_back?: (mat: CvMat) => void;
   delete: () => void;
 }
 
@@ -29,17 +30,31 @@ interface CvApi {
   MatVector: new () => CvMatVector;
   Size: new (w: number, h: number) => CvSize;
   COLOR_RGBA2GRAY: number;
+  COLOR_RGBA2RGB: number;
+  COLOR_RGB2Lab: number;
+  COLOR_Lab2RGB: number;
   RETR_EXTERNAL: number;
   CHAIN_APPROX_SIMPLE: number;
   MORPH_RECT: number;
   BORDER_CONSTANT: number;
-  ADAPTIVE_THRESH_GAUSSIAN_C: number;
-  THRESH_BINARY: number;
   CV_32FC2: number;
   imread: (canvas: HTMLCanvasElement) => CvMat;
   imshow: (canvas: HTMLCanvasElement, mat: CvMat) => void;
   cvtColor: (src: CvMat, dst: CvMat, code: number) => void;
   GaussianBlur: (src: CvMat, dst: CvMat, ksize: CvSize, sigmaX: number) => void;
+  bilateralFilter: (
+    src: CvMat,
+    dst: CvMat,
+    d: number,
+    sigmaColor: number,
+    sigmaSpace: number
+  ) => void;
+  split: (src: CvMat, dst: CvMatVector) => void;
+  merge: (src: CvMatVector, dst: CvMat) => void;
+  CLAHE: new (clipLimit: number, tileGridSize: CvSize) => {
+    apply: (src: CvMat, dst: CvMat) => void;
+    delete: () => void;
+  };
   Canny: (src: CvMat, dst: CvMat, t1: number, t2: number) => void;
   getStructuringElement: (shape: number, ksize: CvSize) => CvMat;
   dilate: (src: CvMat, dst: CvMat, kernel: CvMat) => void;
@@ -73,7 +88,7 @@ interface CvApi {
     flags: number,
     borderMode: number
   ) => void;
-  adaptiveThreshold: (
+  adaptiveThreshold?: (
     src: CvMat,
     dst: CvMat,
     maxValue: number,
@@ -237,7 +252,6 @@ export async function scanDocumentImage(
     const contours = new cv.MatVector();
     const hierarchy = new cv.Mat();
 
-    let warpedGray: CvMat | null = null;
     let bestQuad: Point[] | null = null;
     let bestArea = 0;
 
@@ -280,9 +294,9 @@ export async function scanDocumentImage(
       }
 
       if (!bestQuad || bestArea >= width * height * 0.96) {
-        // No distinct cropped paper border — fall back to clean auto-enhanced canvas
+        // No distinct cropped paper border — fall back to natural color auto-enhanced canvas
         const fallbackUrl = await enhanceReceiptImage(imageUrl, {
-          mode: "bw",
+          mode: "color",
           strength: "auto",
         });
         return {
@@ -314,42 +328,79 @@ export async function scanDocumentImage(
         cv.BORDER_CONSTANT
       );
 
-      warpedGray = new cv.Mat();
-      cv.cvtColor(warped, warpedGray, cv.COLOR_RGBA2GRAY);
-
-      // Blend adaptive threshold with soft grayscale so white background pops cleanly
-      // without destroying thin receipt characters
-      const thresh = new cv.Mat();
+      // CamScanner-style color-preserving OpenCV.js pipeline:
+      // 1. Convert warped RGBA -> RGB -> CIE LAB
+      // 2. Gentle bilateral denoise on the lightness channel
+      // 3. CLAHE local contrast enhancement to flatten shadows & creases naturally
+      // 4. Subtle unsharp mask for crisp text while preserving natural paper tones
+      const warpedRgb = new cv.Mat();
+      const lab = new cv.Mat();
+      const channels = new cv.MatVector();
+      const lDenoised = new cv.Mat();
+      const lEnhanced = new cv.Mat();
+      const mergedLab = new cv.Mat();
+      const balancedRgb = new cv.Mat();
+      const blurredRgb = new cv.Mat();
       const cleaned = new cv.Mat();
-      cv.adaptiveThreshold(
-        warpedGray,
-        thresh,
-        255,
-        cv.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv.THRESH_BINARY,
-        21,
-        12
-      );
-      cv.addWeighted(warpedGray, 0.42, thresh, 0.58, 0, cleaned);
+      const clahe = new cv.CLAHE(2.0, new cv.Size(8, 8));
 
-      const outCanvas = document.createElement("canvas");
-      outCanvas.width = maxWidth;
-      outCanvas.height = maxHeight;
-      cv.imshow(outCanvas, cleaned);
-      const outUrl = outCanvas.toDataURL("image/png");
+      try {
+        cv.cvtColor(warped, warpedRgb, cv.COLOR_RGBA2RGB);
+        cv.cvtColor(warpedRgb, lab, cv.COLOR_RGB2Lab);
+        cv.split(lab, channels);
+        const lCh = channels.get(0);
+        const aCh = channels.get(1);
+        const bCh = channels.get(2);
 
-      srcTri.delete();
-      dstTri.delete();
-      transform.delete();
-      warped.delete();
-      thresh.delete();
-      cleaned.delete();
+        cv.bilateralFilter(lCh, lDenoised, 5, 24, 24);
+        clahe.apply(lDenoised, lEnhanced);
 
-      return {
-        dataUrl: outUrl,
-        method: "opencv_scan",
-        cornersFound: true,
-      };
+        const outChannels = new cv.MatVector();
+        outChannels.push_back?.(lEnhanced);
+        if (typeof outChannels.push_back === "function") {
+          outChannels.push_back(aCh);
+          outChannels.push_back(bCh);
+          cv.merge(outChannels, mergedLab);
+          cv.cvtColor(mergedLab, balancedRgb, cv.COLOR_Lab2RGB);
+        } else {
+          cv.cvtColor(warped, balancedRgb, cv.COLOR_RGBA2RGB);
+        }
+
+        cv.GaussianBlur(balancedRgb, blurredRgb, new cv.Size(0, 0), 1.0);
+        cv.addWeighted(balancedRgb, 1.3, blurredRgb, -0.3, 0, cleaned);
+
+        const outCanvas = document.createElement("canvas");
+        outCanvas.width = maxWidth;
+        outCanvas.height = maxHeight;
+        cv.imshow(outCanvas, cleaned);
+        const outUrl = outCanvas.toDataURL("image/png");
+
+        lCh.delete();
+        aCh.delete();
+        bCh.delete();
+        outChannels.delete();
+
+        return {
+          dataUrl: outUrl,
+          method: "opencv_scan",
+          cornersFound: true,
+        };
+      } finally {
+        srcTri.delete();
+        dstTri.delete();
+        transform.delete();
+        warped.delete();
+        warpedRgb.delete();
+        lab.delete();
+        channels.delete();
+        lDenoised.delete();
+        lEnhanced.delete();
+        mergedLab.delete();
+        balancedRgb.delete();
+        blurredRgb.delete();
+        cleaned.delete();
+        clahe.delete();
+      }
     } finally {
       src.delete();
       gray.delete();
@@ -359,11 +410,10 @@ export async function scanDocumentImage(
       kernel.delete();
       contours.delete();
       hierarchy.delete();
-      warpedGray?.delete();
     }
   } catch {
     const fallbackUrl = await enhanceReceiptImage(imageUrl, {
-      mode: "bw",
+      mode: "color",
       strength: "auto",
     });
     return {
