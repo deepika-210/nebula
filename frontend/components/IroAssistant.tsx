@@ -85,6 +85,65 @@ const INITIAL_MESSAGES: ChatMessage[] = [
   },
 ];
 
+function renderInlineMarkdown(line: string, keyPrefix: string) {
+  // Split **bold** and `code` tokens safely without dangerouslySetInnerHTML
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      return (
+        <strong
+          key={`${keyPrefix}-${idx}`}
+          className="font-semibold text-slate-900 dark:text-white"
+        >
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-${idx}`}
+          className="rounded bg-slate-200/75 px-1 py-0.5 font-mono text-[10.5px] text-slate-800 dark:bg-slate-700/80 dark:text-slate-100"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={`${keyPrefix}-${idx}`}>{token}</span>;
+  });
+}
+
+function renderIroMessage(text: string, isUser: boolean) {
+  if (isUser) return text;
+  const lines = text.split("\n");
+  return (
+    <div className="space-y-1">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={`sp-${idx}`} className="h-1" />;
+        }
+        const bulletMatch = trimmed.match(/^(?:[-*•])\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={`li-${idx}`} className="flex items-start gap-1.5 pl-0.5">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500/80 dark:bg-cyan-400" />
+              <span className="flex-1">
+                {renderInlineMarkdown(bulletMatch[1], `li-${idx}`)}
+              </span>
+            </div>
+          );
+        }
+        return (
+          <p key={`p-${idx}`} className="leading-relaxed">
+            {renderInlineMarkdown(line, `p-${idx}`)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export function IroAssistantProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -165,10 +224,15 @@ function IroFloatingWidget() {
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [messages, isOpen]);
+    if (!isOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [messages, isOpen, isSending]);
 
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
@@ -262,7 +326,7 @@ function IroFloatingWidget() {
       {isOpen && (
         <div
           aria-hidden="true"
-          className="modal-backdrop-in fixed inset-0 z-40 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-slate-950 transition-opacity duration-300"
+          className="modal-backdrop-in pointer-events-none fixed inset-0 z-40 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-slate-950 transition-opacity duration-300"
         >
           {!videoFailed && (
             <video
@@ -271,7 +335,7 @@ function IroFloatingWidget() {
               muted
               playsInline
               onError={() => setVideoFailed(true)}
-              className="iro-cinematic-video h-full w-full object-cover"
+              className="iro-cinematic-video pointer-events-none h-full w-full object-cover"
             >
               <source src="/iro-bg.mp4" type="video/mp4" />
             </video>
@@ -284,7 +348,7 @@ function IroFloatingWidget() {
       {isOpen && (
         <section
           aria-label="IRO AI Assistant"
-          className="modal-panel-in fixed right-6 bottom-20 z-50 w-[calc(100vw-2.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95"
+          className="modal-panel-in pointer-events-auto fixed right-6 bottom-20 z-50 w-[calc(100vw-2.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-slate-200 bg-gradient-to-r from-blue-50 via-indigo-50/70 to-white px-4 py-3 dark:border-slate-800 dark:from-blue-950/60 dark:via-indigo-950/40 dark:to-slate-900">
@@ -339,13 +403,13 @@ function IroFloatingWidget() {
                 }`}
               >
                 <div
-                  className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                  className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
                     msg.role === "user"
-                      ? "rounded-br-sm bg-blue-600 text-white"
-                      : "rounded-bl-sm border border-slate-200/80 bg-slate-50 text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-200"
+                      ? "whitespace-pre-line rounded-br-sm bg-blue-600 text-white"
+                      : "rounded-bl-sm border border-slate-200/80 bg-slate-50 text-slate-800 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-100"
                   }`}
                 >
-                  {msg.text}
+                  {renderIroMessage(msg.text, msg.role === "user")}
                 </div>
               </div>
             ))}
@@ -380,19 +444,19 @@ function IroFloatingWidget() {
           {/* Input */}
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
+            className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-950"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask IRO AI about NEXORA..."
-              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder-slate-400 outline-none transition-colors focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-blue-400"
+              className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-500 outline-none transition-colors focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder-slate-400 dark:focus:border-blue-400 dark:focus:bg-slate-900"
             />
             <button
               type="submit"
               aria-label="Send message"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:opacity-40"
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
               disabled={!input.trim()}
             >
               <Send className="h-3.5 w-3.5" />
@@ -407,7 +471,7 @@ function IroFloatingWidget() {
         onClick={toggle}
         aria-expanded={isOpen}
         aria-label={isOpen ? "Close Iro AI Assistant" : "Toggle Iro AI Assistant"}
-        className={`group fixed right-6 bottom-5 z-50 inline-flex cursor-pointer items-center font-semibold backdrop-blur-md transition-all duration-200 hover:scale-105 ${
+        className={`group pointer-events-auto fixed right-6 bottom-5 z-50 inline-flex cursor-pointer items-center font-semibold backdrop-blur-md transition-all duration-200 hover:scale-105 ${
           isOpen
             ? "h-12 w-12 justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-white shadow-2xl hover:border-rose-400/70 hover:bg-slate-800"
             : "gap-2.5 rounded-full border border-emerald-200/90 bg-white/95 py-2 pr-4 pl-2 text-sm text-slate-900 shadow-[0_10px_30px_-6px_rgba(16,185,129,0.28),0_4px_16px_-4px_rgba(37,99,235,0.25)] ring-1 ring-blue-500/15 hover:border-blue-400/80 hover:shadow-[0_14px_34px_-6px_rgba(37,99,235,0.34),0_6px_18px_-4px_rgba(16,185,129,0.3)] dark:border-emerald-500/40 dark:bg-slate-900/95 dark:text-slate-100"
