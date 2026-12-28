@@ -21,23 +21,42 @@ import {
 import type { DbRecord } from "@/lib/recordTypes";
 import { triggerFileDownload } from "@/lib/compareData";
 import { exportCorrectedPdf } from "@/lib/exportCorrectedPdf";
-import type {
-  PdfIssueType,
-  PdfLineItem,
-  PdfRawLine,
-  PdfStructuredField,
-  PdfVerificationIssue,
+import {
+  getIssueResolutionStatus,
+  type PdfIssueType,
+  type PdfLineItem,
+  type PdfNormalizedSummary,
+  type PdfPageMeta,
+  type PdfRawLine,
+  type PdfStructuredField,
+  type PdfVerificationIssue,
 } from "@/lib/verification/pdfVerifier";
 
-function formatAmount(val: number | null | undefined, currency?: string | null): string {
+function formatAmount(
+  val: number | null | undefined,
+  currency?: string | null
+): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return "—";
-  const formatted = Number.isInteger(val) ? String(val) : val.toFixed(2);
+  const formatted = val.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(val) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
   if (!currency) return formatted;
   return `${currency}${formatted}`;
 }
 
 function getIssueMeta(type: PdfIssueType) {
   switch (type) {
+    case "file_error":
+      return {
+        label: "File Error",
+        rowClass:
+          "border-l-4 border-l-rose-700 bg-rose-50 dark:bg-rose-950/45",
+        badgeClass:
+          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/45 dark:bg-rose-500/20 dark:text-rose-200",
+        cardClass:
+          "border-rose-300 bg-rose-50/90 dark:border-rose-500/40 dark:bg-rose-950/35",
+      };
     case "missing_field":
       return {
         label: "Missing Field",
@@ -52,11 +71,61 @@ function getIssueMeta(type: PdfIssueType) {
       return {
         label: "Math Mismatch",
         rowClass:
-          "border-l-4 border-l-rose-600 bg-rose-50/95 dark:bg-rose-950/40",
+          "border-l-4 border-l-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30",
+        badgeClass:
+          "border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-200",
+        cardClass:
+          "border-rose-300 bg-rose-50/80 dark:border-rose-500/35 dark:bg-rose-950/30",
+      };
+    case "duplicate_item":
+      return {
+        label: "Duplicate Item",
+        rowClass:
+          "border-l-4 border-l-purple-500 bg-purple-50/85 dark:bg-purple-950/30",
+        badgeClass:
+          "border-purple-300 bg-purple-100 text-purple-800 dark:border-purple-500/40 dark:bg-purple-500/20 dark:text-purple-200",
+        cardClass:
+          "border-purple-300 bg-purple-50/70 dark:border-purple-500/30 dark:bg-purple-950/25",
+      };
+    case "cross_page_conflict":
+      return {
+        label: "Cross-Page Conflict",
+        rowClass:
+          "border-l-4 border-l-rose-600 bg-rose-50/90 dark:bg-rose-950/40",
         badgeClass:
           "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
         cardClass:
           "border-rose-300 bg-rose-50/80 dark:border-rose-500/35 dark:bg-rose-950/30",
+      };
+    case "amount_words_mismatch":
+      return {
+        label: "Words vs. Number",
+        rowClass:
+          "border-l-4 border-l-rose-500 bg-rose-50/85 dark:bg-rose-950/35",
+        badgeClass:
+          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
+        cardClass:
+          "border-rose-300 bg-rose-50/75 dark:border-rose-500/35 dark:bg-rose-950/30",
+      };
+    case "invalid_date":
+      return {
+        label: "Invalid Date",
+        rowClass:
+          "border-l-4 border-l-rose-500 bg-rose-50/85 dark:bg-rose-950/35",
+        badgeClass:
+          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
+        cardClass:
+          "border-rose-300 bg-rose-50/75 dark:border-rose-500/35 dark:bg-rose-950/30",
+      };
+    case "ambiguous_date":
+      return {
+        label: "Ambiguous Date",
+        rowClass:
+          "border-l-4 border-l-amber-500 bg-amber-50/85 dark:bg-amber-950/30",
+        badgeClass:
+          "border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200",
+        cardClass:
+          "border-amber-300 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-950/25",
       };
     case "date_conflict":
       return {
@@ -88,6 +157,21 @@ function getIssueMeta(type: PdfIssueType) {
         cardClass:
           "border-amber-200 bg-amber-50/60 dark:border-amber-500/25 dark:bg-amber-950/20",
       };
+  }
+}
+
+function getPageClassBadge(type: PdfPageMeta["type"]) {
+  switch (type) {
+    case "blank":
+      return "border-slate-300 bg-slate-100 text-slate-600";
+    case "separator":
+      return "border-indigo-200 bg-indigo-50 text-indigo-700";
+    case "terms_and_conditions":
+      return "border-amber-200 bg-amber-50 text-amber-700";
+    case "non_document":
+      return "border-orange-200 bg-orange-50 text-orange-700";
+    default:
+      return "border-emerald-200 bg-emerald-50 text-emerald-700";
   }
 }
 
@@ -127,6 +211,11 @@ export function ComparePdfTab({
         line_number: idx + 1,
         page: 1,
       }));
+  const pageMetadata = Array.isArray(extracted.page_metadata)
+    ? (extracted.page_metadata as PdfPageMeta[])
+    : [];
+  const normalizedSummary = (extracted.normalized_summary ??
+    null) as PdfNormalizedSummary | null;
   const issues = Array.isArray(extracted.issues)
     ? (extracted.issues as PdfVerificationIssue[])
     : [];
@@ -136,6 +225,14 @@ export function ComparePdfTab({
       ? extracted.validation_status
       : null;
 
+  const fileStatus =
+    typeof extracted.file_status === "string" ? extracted.file_status : "ok";
+  const fileError =
+    typeof extracted.file_error === "string" && extracted.file_error.trim()
+      ? extracted.file_error.trim()
+      : null;
+  const currency = normalizedSummary?.currency ?? record.currency ?? null;
+
   const hasLiveExtraction =
     rawLines.length > 0 ||
     structuredFields.length > 0 ||
@@ -144,13 +241,75 @@ export function ComparePdfTab({
 
   const isFailedOrUnreadable =
     record.status === "Failed" ||
+    fileStatus !== "ok" ||
     extracted.status === "error" ||
     extracted.status === "unreadable";
 
   const errorMessage =
-    typeof extracted.errorMessage === "string" && extracted.errorMessage.trim()
+    fileError ||
+    (typeof extracted.errorMessage === "string" && extracted.errorMessage.trim()
       ? extracted.errorMessage.trim()
-      : null;
+      : null);
+
+  // Build financial summary chips dynamically (never show empty/null values)
+  const financialCards: Array<{ label: string; value: string }> = [];
+  if (normalizedSummary) {
+    if (normalizedSummary.subtotal !== null) {
+      financialCards.push({
+        label: "Subtotal",
+        value: formatAmount(normalizedSummary.subtotal, currency),
+      });
+    }
+    if (normalizedSummary.tax !== null) {
+      financialCards.push({
+        label: "Tax",
+        value: formatAmount(normalizedSummary.tax, currency),
+      });
+    }
+    if (normalizedSummary.discount !== null) {
+      financialCards.push({
+        label: "Discount",
+        value: `-${formatAmount(normalizedSummary.discount, currency)}`,
+      });
+    }
+    if (normalizedSummary.grand_total !== null) {
+      financialCards.push({
+        label: "Grand Total",
+        value: formatAmount(normalizedSummary.grand_total, currency),
+      });
+    }
+    if (normalizedSummary.amount_paid !== null) {
+      financialCards.push({
+        label: "Amount Paid",
+        value: formatAmount(normalizedSummary.amount_paid, currency),
+      });
+    }
+    if (normalizedSummary.change_or_balance !== null) {
+      financialCards.push({
+        label: "Change / Balance",
+        value: formatAmount(normalizedSummary.change_or_balance, currency),
+      });
+    }
+  } else {
+    if (record.subtotal !== null) {
+      financialCards.push({
+        label: "Subtotal",
+        value: formatAmount(record.subtotal, currency),
+      });
+    }
+    if (record.tax !== null) {
+      financialCards.push({
+        label: "Tax",
+        value: formatAmount(record.tax, currency),
+      });
+    }
+    if (record.total !== null) {
+      financialCards.push({
+        label: "Total",
+        value: formatAmount(record.total, currency),
+      });
+    }
+  }
 
   // Group issues by "page:line_number" for instant line-level highlighting
   const issuesByLine = new Map<string, PdfVerificationIssue[]>();
@@ -161,10 +320,16 @@ export function ComparePdfTab({
     issuesByLine.set(key, existing);
   }
 
-  // Group raw lines by page
-  const pages = Array.from(new Set(rawLines.map((l) => l.page))).sort(
-    (a, b) => a - b
-  );
+  // Include all pages from rawLines and pageMetadata (so blank/separator pages are visible too!)
+  const pageSet = new Set<number>();
+  for (const l of rawLines) pageSet.add(l.page);
+  for (const pm of pageMetadata) pageSet.add(pm.page);
+  const pages = Array.from(pageSet).sort((a, b) => a - b);
+
+  const pageMetaByNum = new Map<number, PdfPageMeta>();
+  for (const pm of pageMetadata) {
+    pageMetaByNum.set(pm.page, pm);
+  }
 
   const jumpToLine = (page: number, lineNumber: number) => {
     const key = `${page}:${lineNumber}`;
@@ -195,12 +360,15 @@ export function ComparePdfTab({
         error?: string;
         record?: DbRecord | null;
       };
-      if (!res.ok) {
-        throw new Error(body.error || `PDF analysis failed (HTTP ${res.status}).`);
-      }
       if (body.record && onRecordUpdated) {
         onRecordUpdated(body.record);
-      } else {
+      }
+      if (!res.ok) {
+        throw new Error(
+          body.error || `PDF analysis failed (HTTP ${res.status}).`
+        );
+      }
+      if (!body.record) {
         window.location.reload();
       }
     } catch (err) {
@@ -242,6 +410,7 @@ export function ComparePdfTab({
           raw_text: "",
           structured_fields: [],
           line_items: [],
+          page_metadata: [],
           validation_status: null,
           issues: [],
         },
@@ -255,6 +424,7 @@ export function ComparePdfTab({
     `- **Type:** ${record.contentType}`,
     `- **Size:** ${record.sizeLabel}`,
     validationStatus ? `- **Week 2 Validation:** ${validationStatus}` : null,
+    fileStatus !== "ok" ? `- **File Guardrail:** ${fileStatus}` : null,
     `- **Summary:** ${record.summary}`,
     "",
     ...(structuredFields.length > 0
@@ -262,19 +432,19 @@ export function ComparePdfTab({
           "## Extracted Fields",
           ...structuredFields.map(
             (f) =>
-              `- **${f.label}** *(P${f.page}:L${f.line_number}, ${f.confidence}%)*: ${f.value ?? "_(missing / blank)_"}`
+              `- **${f.label}** *(P${f.page}:L${f.line_number}, ${f.confidence}%)*: ${f.value ?? `_(missing${f.missing_reason ? `: ${f.missing_reason}` : ""})_`}`
           ),
           "",
         ]
       : []),
     ...(pdfLineItems.length > 0
       ? [
-          "## Line Items",
-          "| # | Item | Qty | Amount | Line | Conf. |",
-          "|---|---|---|---|---|---|",
+          "## Merged Line Items",
+          "| # | Item | Qty | Unit Price | Amount | Line | Conf. |",
+          "|---|---|---|---|---|---|---|",
           ...pdfLineItems.map(
             (it, idx) =>
-              `| ${idx + 1} | ${it.item} | ${it.qty} | ${formatAmount(it.amount, record.currency)} | P${it.page}:L${it.line_number} | ${it.confidence}% |`
+              `| ${idx + 1} | ${it.item} | ${it.qty} | ${it.unit_price !== undefined && it.unit_price !== null ? formatAmount(it.unit_price, currency) : "—"} | ${formatAmount(it.amount, currency)} | P${it.page}:L${it.line_number} | ${it.confidence}% |`
           ),
           "",
         ]
@@ -284,7 +454,7 @@ export function ComparePdfTab({
           "## Verification Issues",
           ...issues.map(
             (iss) =>
-              `- **[${iss.type}] P${iss.page}:L${iss.line_number} (${iss.field}):** ${iss.message} *(Expected: ${iss.expected ?? "—"} | Found: ${iss.found ?? "—"})*`
+              `- **[${iss.type}] [${getIssueResolutionStatus(iss)}] P${iss.page}:L${iss.line_number} (${iss.field}):** ${iss.message} *(Expected: ${iss.expected ?? "—"} | Found: ${iss.found ?? "—"})*`
           ),
         ]
       : []),
@@ -308,14 +478,28 @@ export function ComparePdfTab({
     const csv =
       pdfLineItems.length > 0
         ? [
-            ["#", "Item", "Qty", "Amount", "Page", "Line", "Confidence (%)"],
+            [
+              "#",
+              "Item",
+              "Qty",
+              "Unit Price",
+              "Amount",
+              "Page",
+              "Line",
+              "Merged From Pages",
+              "Confidence (%)",
+            ],
             ...pdfLineItems.map((i, idx) => [
               String(idx + 1),
               i.item,
               String(i.qty),
+              i.unit_price !== undefined && i.unit_price !== null
+                ? String(i.unit_price)
+                : "",
               String(i.amount),
               String(i.page),
               String(i.line_number),
+              i.merged_from_pages?.join("-") ?? "",
               String(i.confidence),
             ]),
           ]
@@ -343,6 +527,11 @@ export function ComparePdfTab({
     );
   };
 
+  const autoCorrectedCount = issues.filter(
+    (i) => getIssueResolutionStatus(i) === "Auto-Corrected"
+  ).length;
+  const manualReviewCount = issues.length - autoCorrectedCount;
+
   return (
     <div className="space-y-6">
       {/* Status & Pipeline Metadata Bar */}
@@ -351,7 +540,7 @@ export function ComparePdfTab({
           <span>
             {record.contentType} &bull; {record.sizeLabel}
           </span>
-          {hasLiveExtraction && (
+          {hasLiveExtraction && fileStatus === "ok" && (
             <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
               <CheckCircle2 className="h-3 w-3" />
               Live Gemini PDF Extraction
@@ -368,6 +557,16 @@ export function ComparePdfTab({
               <ShieldAlert className="h-3.5 w-3.5" />
               Validation: FAILED ({issues.length}{" "}
               {issues.length === 1 ? "issue" : "issues"})
+            </span>
+          )}
+          {autoCorrectedCount > 0 && (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+              {autoCorrectedCount} Auto-Corrected
+            </span>
+          )}
+          {manualReviewCount > 0 && (
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800">
+              {manualReviewCount} Manual Review
             </span>
           )}
         </div>
@@ -410,12 +609,22 @@ export function ComparePdfTab({
         </div>
       )}
 
-      {isFailedOrUnreadable && !hasLiveExtraction && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/80 px-5 py-4 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-          <div>
-            <p className="font-bold">Document Extraction Failed or Unreadable</p>
-            <p className="mt-0.5 leading-relaxed">
+      {isFailedOrUnreadable && rawLines.length === 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 px-5 py-4 text-xs text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/35 dark:text-rose-200">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
+          <div className="space-y-1">
+            <p className="font-bold">
+              {fileStatus === "encrypted"
+                ? "Encrypted / Password-Protected PDF Detected"
+                : fileStatus === "invalid_magic_bytes"
+                  ? "Invalid PDF Signature (Mismatched Extension)"
+                  : fileStatus === "empty"
+                    ? "Empty PDF File (0 Bytes)"
+                    : fileStatus === "corrupted"
+                      ? "Corrupted or Truncated PDF Detected"
+                      : "Document Extraction Failed or Unreadable"}
+            </p>
+            <p className="leading-relaxed">
               {errorMessage || record.summary}
             </p>
           </div>
@@ -431,94 +640,118 @@ export function ComparePdfTab({
               Before: Raw Document (Line-by-Line)
             </span>
             <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              {rawLines.length > 0
+              {pages.length > 0
                 ? `${pages.length}p · ${rawLines.length} lines`
                 : record.sizeLabel}
             </span>
           </div>
 
           <div className="flex-1 bg-slate-50/60 p-4 dark:bg-slate-950/40">
-            {rawLines.length > 0 ? (
-              <div className="max-h-[520px] space-y-4 overflow-y-auto pr-1">
+            {pages.length > 0 && rawLines.length > 0 ? (
+              <div className="max-h-[540px] space-y-4 overflow-y-auto pr-1">
                 {pages.map((pageNum) => {
                   const pageLines = rawLines
                     .filter((l) => l.page === pageNum)
                     .sort((a, b) => a.line_number - b.line_number);
+                  const meta = pageMetaByNum.get(pageNum);
+
                   return (
                     <div
                       key={pageNum}
                       className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-700 dark:bg-slate-900"
                     >
-                      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
-                        <span>Page {pageNum}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>Page {pageNum}</span>
+                          {meta && meta.type !== "document" && (
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[9.5px] font-semibold normal-case ${getPageClassBadge(meta.type)}`}
+                            >
+                              {meta.type.replaceAll("_", " ")}
+                            </span>
+                          )}
+                          {meta?.orientation === "landscape" && (
+                            <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[9.5px] font-semibold text-sky-700 normal-case">
+                              landscape
+                            </span>
+                          )}
+                        </div>
                         <span>{pageLines.length} lines</span>
                       </div>
 
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                        {pageLines.map((line) => {
-                          const key = `${line.page}:${line.line_number}`;
-                          const lineIssues = issuesByLine.get(key) ?? [];
-                          const hasIssues = lineIssues.length > 0;
-                          const primaryIssue = lineIssues[0];
-                          const issueMeta = primaryIssue
-                            ? getIssueMeta(primaryIssue.type)
-                            : null;
-                          const isFocused = focusedLineKey === key;
+                      {pageLines.length === 0 ? (
+                        <div className="px-3 py-4 text-center text-[11px] text-slate-400 italic">
+                          {meta?.notes ||
+                            "Blank or separator page — no text content detected."}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                          {pageLines.map((line) => {
+                            const key = `${line.page}:${line.line_number}`;
+                            const lineIssues = issuesByLine.get(key) ?? [];
+                            const hasIssues = lineIssues.length > 0;
+                            const primaryIssue = lineIssues[0];
+                            const issueMeta = primaryIssue
+                              ? getIssueMeta(primaryIssue.type)
+                              : null;
+                            const isFocused = focusedLineKey === key;
 
-                          return (
-                            <div
-                              key={key}
-                              ref={(el) => {
-                                if (el) lineRefs.current.set(key, el);
-                                else lineRefs.current.delete(key);
-                              }}
-                              className={`px-3 py-2 text-xs transition-all ${
-                                hasIssues && issueMeta
-                                  ? issueMeta.rowClass
-                                  : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                              } ${isFocused ? "ring-2 ring-inset ring-blue-500" : ""}`}
-                            >
-                              <div className="flex items-start gap-2.5">
-                                <span className="w-7 shrink-0 select-none font-mono text-[10.5px] font-semibold text-slate-400 dark:text-slate-500">
-                                  L{line.line_number}
-                                </span>
-                                <span
-                                  className={`flex-1 break-words font-mono text-[11.5px] leading-relaxed ${
-                                    hasIssues
-                                      ? "font-semibold text-slate-900 dark:text-white"
-                                      : "text-slate-700 dark:text-slate-200"
-                                  }`}
-                                >
-                                  {line.text}
-                                </span>
-                              </div>
-
-                              {hasIssues && (
-                                <div className="mt-1.5 ml-9 flex flex-wrap gap-1.5">
-                                  {lineIssues.map((iss, idx) => {
-                                    const meta = getIssueMeta(iss.type);
-                                    return (
-                                      <span
-                                        key={`${key}-${idx}`}
-                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
-                                      >
-                                        <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                        {meta.label}: {iss.field}
-                                      </span>
-                                    );
-                                  })}
+                            return (
+                              <div
+                                key={key}
+                                ref={(el) => {
+                                  if (el) lineRefs.current.set(key, el);
+                                  else lineRefs.current.delete(key);
+                                }}
+                                className={`px-3 py-2 text-xs transition-all ${
+                                  hasIssues && issueMeta
+                                    ? issueMeta.rowClass
+                                    : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                                } ${isFocused ? "ring-2 ring-inset ring-blue-500" : ""}`}
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  <span className="w-7 shrink-0 select-none font-mono text-[10.5px] font-semibold text-slate-400 dark:text-slate-500">
+                                    L{line.line_number}
+                                  </span>
+                                  <span
+                                    className={`flex-1 break-words font-mono text-[11.5px] leading-relaxed ${
+                                      hasIssues
+                                        ? "font-semibold text-slate-900 dark:text-white"
+                                        : "text-slate-700 dark:text-slate-200"
+                                    }`}
+                                  >
+                                    {line.text}
+                                  </span>
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+
+                                {hasIssues && (
+                                  <div className="mt-1.5 ml-9 flex flex-wrap gap-1.5">
+                                    {lineIssues.map((iss, idx) => {
+                                      const meta = getIssueMeta(iss.type);
+                                      return (
+                                        <span
+                                          key={`${key}-${idx}`}
+                                          title={iss.message}
+                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+                                        >
+                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                          {meta.label}: {iss.field}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
             ) : (
-              /* Clean live extraction trigger for metadata-only records */
+              /* Upload / Re-analyze dropzone for metadata-only or failed PDFs */
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -543,12 +776,14 @@ export function ComparePdfTab({
                 <p className="text-sm font-bold text-slate-900 dark:text-white">
                   {analyzing
                     ? "Running Gemini PDF Extraction & Week 2 Verification..."
-                    : `Drop or select "${record.fileName}" to run live verification`}
+                    : isFailedOrUnreadable
+                      ? `Upload a repaired/unlocked copy of "${record.fileName}"`
+                      : `Drop or select "${record.fileName}" to run live verification`}
                 </p>
                 <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Reads every page and line directly with Gemini PDF API, checks
-                  missing fields, math mismatches, date conflicts, and garbled
-                  text, then saves the verified result to MongoDB Atlas.
+                  Checks PDF magic bytes, encryption, corruption, multi-page
+                  tables, US/EU currency math, date validity, and line-level
+                  disturbances directly via Gemini PDF API.
                 </p>
               </div>
             )}
@@ -604,8 +839,38 @@ export function ComparePdfTab({
 
           <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
             {viewMode === "structured" ? (
-              hasLiveExtraction ? (
-                <div className="max-h-[480px] space-y-4 overflow-y-auto pr-1">
+              hasLiveExtraction || issues.length > 0 ? (
+                <div className="max-h-[500px] space-y-4 overflow-y-auto pr-1">
+                  {/* Dynamic Currency & Totals Summary */}
+                  {financialCards.length > 0 && (
+                    <div>
+                      <h4 className="mb-2 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                        Normalized Totals Summary
+                      </h4>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {financialCards.map((fc) => (
+                          <div
+                            key={fc.label}
+                            className="rounded-xl border border-slate-200/80 bg-white/95 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70"
+                          >
+                            <p className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                              {fc.label}
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs font-bold text-slate-900 dark:text-white">
+                              {fc.value}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      {normalizedSummary?.amount_in_words && (
+                        <p className="mt-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
+                          <span className="font-semibold">Amount in Words:</span>{" "}
+                          {normalizedSummary.amount_in_words}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Dynamic Structured Fields */}
                   {structuredFields.length > 0 && (
                     <div>
@@ -647,6 +912,11 @@ export function ComparePdfTab({
                               >
                                 {isMissing ? "Missing / Blank" : field.value}
                               </p>
+                              {isMissing && field.missing_reason && (
+                                <p className="mt-0.5 text-[10px] text-rose-600 dark:text-rose-300">
+                                  {field.missing_reason}
+                                </p>
+                              )}
                             </button>
                           );
                         })}
@@ -654,11 +924,11 @@ export function ComparePdfTab({
                     </div>
                   )}
 
-                  {/* Dynamic Line Items Table */}
+                  {/* Merged Multi-Page Line Items Table */}
                   {pdfLineItems.length > 0 && (
                     <div>
                       <h4 className="mb-2 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                        Line Items ({pdfLineItems.length})
+                        Merged Line Items ({pdfLineItems.length})
                       </h4>
                       <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-700">
                         <table className="w-full text-left text-xs">
@@ -666,8 +936,9 @@ export function ComparePdfTab({
                             <tr>
                               <th className="px-3 py-2">Item</th>
                               <th className="px-2 py-2 text-right">Qty</th>
+                              <th className="px-2 py-2 text-right">Unit</th>
                               <th className="px-2 py-2 text-right">Amount</th>
-                              <th className="px-2 py-2 text-right">Line</th>
+                              <th className="px-2 py-2 text-right">Ref</th>
                               <th className="px-3 py-2 text-right">Conf.</th>
                             </tr>
                           </thead>
@@ -681,18 +952,36 @@ export function ComparePdfTab({
                                 className="cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50"
                               >
                                 <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
-                                  {item.item}
+                                  <span>{item.item}</span>
+                                  {item.merged_from_pages &&
+                                    item.merged_from_pages.length > 1 && (
+                                      <span className="ml-1.5 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-indigo-700">
+                                        p{item.merged_from_pages.join("-")}
+                                      </span>
+                                    )}
                                 </td>
                                 <td className="px-2 py-2 text-right text-slate-600 dark:text-slate-300">
                                   {item.qty}
                                 </td>
+                                <td className="px-2 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                                  {item.unit_price !== undefined &&
+                                  item.unit_price !== null
+                                    ? formatAmount(item.unit_price, currency)
+                                    : "—"}
+                                </td>
                                 <td className="px-2 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
-                                  {formatAmount(item.amount, record.currency)}
+                                  {formatAmount(item.amount, currency)}
                                 </td>
                                 <td className="px-2 py-2 text-right font-mono text-[10.5px] text-slate-500">
-                                  L{item.line_number}
+                                  P{item.page}:L{item.line_number}
                                 </td>
-                                <td className="px-3 py-2 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                                <td
+                                  className={`px-3 py-2 text-right font-mono font-semibold ${
+                                    item.confidence > 0 && item.confidence < 75
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                >
                                   {item.confidence}%
                                 </td>
                               </tr>
@@ -722,20 +1011,23 @@ export function ComparePdfTab({
                     {issues.length === 0 ? (
                       <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-300">
                         All automated Week 2 checks passed — no blank required
-                        fields, math mismatches, date conflicts, or unreadable
-                        lines detected.
+                        fields, math mismatches, duplicates, date conflicts, or
+                        unreadable lines detected.
                       </div>
                     ) : (
                       <div className="space-y-2.5">
                         {issues.map((issue, idx) => {
                           const meta = getIssueMeta(issue.type);
+                          const resStatus = getIssueResolutionStatus(issue);
+                          const isAuto = resStatus === "Auto-Corrected";
+
                           return (
                             <div
                               key={`${issue.type}-${issue.page}-${issue.line_number}-${idx}`}
                               className={`rounded-xl border p-3 text-xs ${meta.cardClass}`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                                <span className="inline-flex flex-wrap items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                                   <span
                                     className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
                                   >
@@ -743,16 +1035,26 @@ export function ComparePdfTab({
                                   </span>
                                   <span>{issue.field}</span>
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    jumpToLine(issue.page, issue.line_number)
-                                  }
-                                  className="cursor-pointer rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400"
-                                >
-                                  Page {issue.page} &middot; Line{" "}
-                                  {issue.line_number}
-                                </button>
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
+                                      isAuto
+                                        ? "border-emerald-300 bg-emerald-100 text-emerald-800"
+                                        : "border-amber-300 bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {resStatus}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      jumpToLine(issue.page, issue.line_number)
+                                    }
+                                    className="cursor-pointer rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400"
+                                  >
+                                    P{issue.page}:L{issue.line_number}
+                                  </button>
+                                </div>
                               </div>
 
                               <p className="mt-1.5 leading-relaxed text-slate-700 dark:text-slate-200">
@@ -858,7 +1160,7 @@ export function ComparePdfTab({
               </button>
               <button
                 type="button"
-                disabled={!hasLiveExtraction}
+                disabled={!hasLiveExtraction && issues.length === 0}
                 onClick={() => exportCorrectedPdf(record)}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-500/40"
               >

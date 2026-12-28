@@ -3,10 +3,18 @@ import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
 import { updateRecordById } from "@/lib/db";
 import type { AnalyzedLineItem } from "@/lib/recordTypes";
 import {
+  detectPdfBufferIssues,
+  parseNormalizedNumber,
+  type PdfFileStatus,
+} from "@/lib/verification/normalizers";
+import {
   verifyPdfExtraction,
   type PdfLineItem,
+  type PdfPageClassification,
+  type PdfPageMeta,
   type PdfRawLine,
   type PdfStructuredField,
+  type PdfVerificationIssue,
 } from "@/lib/verification/pdfVerifier";
 
 const PDF_MODEL = "gemini-3.5-flash-lite";
@@ -25,7 +33,19 @@ function parseJsonResponse(rawText: string): Record<string, unknown> {
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
-  return JSON.parse(unfenced) as Record<string, unknown>;
+  try {
+    return JSON.parse(unfenced) as Record<string, unknown>;
+  } catch {
+    // Attempt extracting the outermost JSON object if extra prose slipped through
+    const firstBrace = unfenced.indexOf("{");
+    const lastBrace = unfenced.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(
+        unfenced.slice(firstBrace, lastBrace + 1)
+      ) as Record<string, unknown>;
+    }
+    throw new Error("Model returned malformed JSON that could not be parsed.");
+  }
 }
 
 function toNullableString(val: unknown): string | null {
@@ -41,23 +61,43 @@ function toNullableString(val: unknown): string | null {
 }
 
 function toNullableNumber(val: unknown): number | null {
-  if (typeof val === "number" && Number.isFinite(val)) return val;
-  if (typeof val === "string") {
-    const cleaned = val.replace(/[^0-9.-]/g, "");
-    if (!cleaned || cleaned === "-" || cleaned === ".") return null;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : null;
+  return parseNormalizedNumber(val).value;
+}
+
+function normalizePageClass(val: unknown): PdfPageClassification {
+  const s = typeof val === "string" ? val.toLowerCase().trim() : "";
+  if (s === "blank" || s === "empty") return "blank";
+  if (s === "separator" || s === "divider" || s === "cover") return "separator";
+  if (
+    s === "terms_and_conditions" ||
+    s === "terms" ||
+    s === "t&c" ||
+    s === "legal"
+  ) {
+    return "terms_and_conditions";
   }
-  return null;
+  if (s === "non_document" || s === "ad" || s === "irrelevant") {
+    return "non_document";
+  }
+  return "document";
 }
 
 function buildPdfExtractionPrompt(fileName: string): string {
-  return `You are a precision PDF document extraction & forensic auditing engine. Read EVERY page and EVERY line of the uploaded PDF (${fileName}) literally, including blank labels, corrupted/garbled characters, dates, and numeric tables.
+  return `You are a forensic multimodal PDF extraction & document auditing engine. Inspect EVERY page of the uploaded PDF (${fileName}) VISUALLY first (do not rely solely on embedded OCR text layers, which may be garbled or missing).
 
-Return ONLY a single valid JSON object (no markdown fences, no commentary) matching this schema:
+Return ONLY a single valid JSON object (no markdown fences, no commentary) matching this exact schema:
 
 {
   "page_count": number,
+  "doc_type": string | null,
+  "page_metadata": [
+    {
+      "page": number,
+      "type": "document" | "blank" | "separator" | "terms_and_conditions" | "non_document",
+      "orientation": "portrait" | "landscape",
+      "notes": string | null
+    }
+  ],
   "raw_lines": [
     { "page": number, "line_number": number, "text": string }
   ],
@@ -68,43 +108,163 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary) match
       "line_number": number,
       "page": number,
       "confidence": number,
-      "source_text": string
+      "source_text": string,
+      "missing_reason": string | null
     }
   ],
   "line_items": [
     {
       "item": string,
       "qty": number,
+      "unit_price": number | null,
       "amount": number,
+      "raw_amount": string | null,
       "confidence": number,
       "line_number": number,
       "page": number,
+      "merged_from_pages": number[],
       "source_text": string
     }
   ],
   "unreadable_lines": [
     { "page": number, "line_number": number, "text": string, "reason": string }
   ],
+  "amount_in_words": string | null,
   "merchant": string | null,
   "date": string | null,
   "billNo": string | null,
   "currency": string | null,
   "subtotal": number | null,
   "tax": number | null,
+  "discount": number | null,
   "total": number | null,
   "summary": string,
   "accuracy": number
 }
 
-STRICT ACTUAL-TEXT RULES:
-1. "raw_lines": Transcribe EVERY visible line in reading order per page, starting line_number at 1 for each page. Preserve exact wording, punctuation, blank labels (like "Roll Number: "), and garbled/corrupted tokens verbatim.
-2. "structured_fields": Capture EVERY key-value field, header, payment row, date, total, and metadata label actually printed in the PDF (e.g., Student Name, Roll Number, Receipt No, Issue Date, Due Date, Payment Mode, Total, Cash Paid, Change, etc.).
-   - CRITICAL: If a field label is printed with NO value (e.g., "Roll Number: " or "Roll Number: ____"), include it with "value": null — NEVER guess or invent a value.
-   - Include exact "page", "line_number" (matching "raw_lines"), verbatim "source_text", and honest integer "confidence" (0-100).
-3. "line_items": Extract ONLY real itemized fee/product/service rows with printed amounts. Keep exact "page", "line_number", and "source_text". Return [] if no itemized table exists.
-4. "unreadable_lines": List any line containing garbled characters, distorted scans, OCR noise, overlapping stamps, or illegible words with a brief reason.
-5. Numeric totals ("subtotal", "tax", "total"): copy EXACTLY as printed (null if absent). Do NOT "fix" wrong totals or math errors — report the exact printed numbers so our verifier can catch mismatches!
-6. "accuracy": honest integer 0-100 reflecting overall text legibility.`;
+VISUAL & LAYOUT VARIANCE RULES:
+1. SCANNED, ROTATED & DEGRADED PAGES: Mentally upright pages rotated 90°/180°/270°, tilted, skewed, low-DPI, shadowed, stamped, watermarked, or handwritten. Read through faint watermarks/stamps accurately when text underneath is visible.
+2. HYBRID PDFs & GARBLED OCR LAYERS: When a PDF mixes native digital pages with pasted photo scans or broken OCR text, read pixels visually first so look-alike characters (0 vs O, 1 vs l vs I, 5 vs S, 8 vs B, 6 vs G) are NOT confused.
+3. MULTI-PAGE & COMPLEX TABLES:
+   - Merge line-item tables split across multiple pages into one continuous "line_items" array without duplicating repeated column headers or page-carry-forward subtotals.
+   - If a wrapped row spans pages, merge its description and record "merged_from_pages": [startPage, endPage].
+   - Handle borderless tables, merged cells, multi-column headers, wrapped multi-line descriptions, and mixed portrait/landscape pages.
+4. PAGE CLASSIFICATION: Classify every page in "page_metadata": mark empty pages as "blank", divider/cover sheets as "separator", boilerplate legal/policy pages as "terms_and_conditions", unrelated pages as "non_document", and primary transactional/form pages as "document". Do NOT break extraction because of blank or T&C pages.
+5. STRICT ANTI-HALLUCINATION RULE:
+   - If ANY field label is blank, torn, cropped, stamped over, or unreadable (e.g., "Roll Number: ", "Signature: ____", obscured invoice number), include it in "structured_fields" with "value": null and explain why in "missing_reason".
+   - NEVER guess, extrapolate, or invent missing values, prices, quantities, or dates.
+6. EXACT LINE ATTRIBUTION & VERBATIM NUMBERS:
+   - "raw_lines": Transcribe EVERY visible line in reading order per page, restarting line_number at 1 per page. Preserve exact wording, punctuation, blank labels, garbled tokens, dates, and numbers verbatim.
+   - Copy printed numeric values EXACTLY as printed (including wrong totals/math errors) so our deterministic Week 2 verifier catches mismatches! Keep "raw_amount" verbatim (e.g. "1.250,50", "(500.00)", "500.00 CR", "₹1,25,000.00").
+   - Extract "unit_price" separately whenever printed alongside "qty" and line total ("amount").
+   - Capture "amount_in_words" verbatim if printed (e.g. "Ten Thousand Only").
+   - Include honest integer "confidence" (0-100) for every field and line item. Use < 75 whenever faint, handwritten, stamped-over, or ambiguous.
+7. "unreadable_lines": List every line containing garbled glyphs, overlapping stamps, blur, cut-off text, or illegible handwriting with a brief reason.
+8. "accuracy": Honest integer 0-100 reflecting overall legibility.`;
+}
+
+async function buildStructuredFileFailureResponse(params: {
+  fileName: string;
+  fileStatus: PdfFileStatus;
+  message: string;
+  httpStatus: number;
+  startedAt: number;
+  recordId: string | null;
+}) {
+  const { fileName, fileStatus, message, httpStatus, startedAt, recordId } = params;
+  const processingTime = Number(((Date.now() - startedAt) / 1000).toFixed(2));
+  const issue: PdfVerificationIssue = {
+    type: "file_error",
+    field: fileName,
+    expected: "Valid, readable, unencrypted PDF document",
+    found: fileStatus.replaceAll("_", " "),
+    message,
+    page: 1,
+    line_number: 1,
+    source_text: fileName,
+    resolution_status: "Needs Manual Review",
+  };
+
+  const analysis = {
+    raw_text: "",
+    raw_lines: [] as PdfRawLine[],
+    structured_fields: [] as PdfStructuredField[],
+    line_items: [] as PdfLineItem[],
+    page_metadata: [] as PdfPageMeta[],
+    normalized_summary: {
+      currency: null,
+      subtotal: null,
+      tax: null,
+      discount: null,
+      grand_total: null,
+      amount_paid: null,
+      change_or_balance: null,
+      amount_in_words: null,
+      amount_in_words_numeric: null,
+    },
+    doc_type: null,
+    merchant: null,
+    date: null,
+    billNo: null,
+    currency: null,
+    subtotal: null,
+    tax: null,
+    total: null,
+    summary: message,
+    accuracy: 0,
+    page_count: 0,
+    file_status: fileStatus,
+    file_error: message,
+    validation_status: "FAILED" as const,
+    issues: [issue],
+  };
+
+  const extractedJson: Record<string, unknown> = {
+    source: "PDF File Guardrail Check",
+    status: "error",
+    errorMessage: message,
+    file_status: fileStatus,
+    file_error: message,
+    page_count: 0,
+    page_metadata: [],
+    normalized_summary: analysis.normalized_summary,
+    raw_text: "",
+    raw_lines: [],
+    structured_fields: [],
+    line_items: [],
+    validation_status: "FAILED",
+    issues: [issue],
+    summary: message,
+    accuracy: 0,
+  };
+
+  let updatedRecord = null;
+  if (recordId) {
+    updatedRecord = await updateRecordById(recordId, {
+      pipelineType: "PDF File Guardrail",
+      detectedType: "document",
+      isDocumentOrReceipt: false,
+      detectedIssues: [`[file_error] ${message}`],
+      summary: message,
+      qualityNotes: `File validation failed: ${fileStatus}.`,
+      accuracy: 0,
+      processingTime,
+      status: "Failed",
+      availability: `FAILED (${fileStatus})`,
+      extractedJson,
+    });
+  }
+
+  return NextResponse.json(
+    {
+      error: message,
+      analysis,
+      processingTime,
+      model: null,
+      record: updatedRecord,
+    },
+    { status: httpStatus }
+  );
 }
 
 export async function POST(request: Request) {
@@ -121,6 +281,7 @@ export async function POST(request: Request) {
     );
   }
 
+  let pdfBuffer: Buffer;
   let base64Data = "";
   let fileName = "document.pdf";
   let recordId: string | null = null;
@@ -134,20 +295,18 @@ export async function POST(request: Request) {
       if (typeof rid === "string" && rid.trim()) recordId = rid.trim();
 
       if (!(file instanceof File)) {
-        return NextResponse.json(
-          { error: "PDF file is required." },
-          { status: 400 }
-        );
+        return buildStructuredFileFailureResponse({
+          fileName: "unknown.pdf",
+          fileStatus: "empty",
+          message: "No PDF file was provided in the upload request.",
+          httpStatus: 400,
+          startedAt,
+          recordId,
+        });
       }
       fileName = file.name || "document.pdf";
-      const buf = Buffer.from(await file.arrayBuffer());
-      if (buf.length === 0) {
-        return NextResponse.json(
-          { error: "The uploaded PDF file is empty (0 bytes)." },
-          { status: 400 }
-        );
-      }
-      base64Data = buf.toString("base64");
+      pdfBuffer = Buffer.from(await file.arrayBuffer());
+      base64Data = pdfBuffer.toString("base64");
     } else {
       const body = (await request.json()) as {
         pdfDataUrl?: string;
@@ -155,27 +314,53 @@ export async function POST(request: Request) {
         recordId?: string;
       };
       if (!body.pdfDataUrl || typeof body.pdfDataUrl !== "string") {
-        return NextResponse.json(
-          { error: "pdfDataUrl or multipart PDF file is required." },
-          { status: 400 }
-        );
+        return buildStructuredFileFailureResponse({
+          fileName: body.fileName || "unknown.pdf",
+          fileStatus: "empty",
+          message: "pdfDataUrl or multipart PDF file is required.",
+          httpStatus: 400,
+          startedAt,
+          recordId: body.recordId?.trim() || null,
+        });
       }
       fileName = body.fileName || "document.pdf";
       if (typeof body.recordId === "string" && body.recordId.trim()) {
         recordId = body.recordId.trim();
       }
       base64Data = stripDataUrlPrefix(body.pdfDataUrl).base64Data;
+      pdfBuffer = Buffer.from(base64Data, "base64");
     }
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? `Failed to read uploaded PDF: ${err.message}`
-            : "Invalid PDF upload payload.",
-      },
-      { status: 400 }
-    );
+    return buildStructuredFileFailureResponse({
+      fileName,
+      fileStatus: "corrupted",
+      message:
+        err instanceof Error
+          ? `Failed to read uploaded PDF payload: ${err.message}`
+          : "Invalid PDF upload payload.",
+      httpStatus: 400,
+      startedAt,
+      recordId,
+    });
+  }
+
+  // --- 1. FILE-LEVEL SAFETY & EDGE-CASE GUARDS (Before calling Gemini) ---
+  const fileCheck = detectPdfBufferIssues(pdfBuffer, fileName);
+  if (!fileCheck.valid) {
+    return buildStructuredFileFailureResponse({
+      fileName,
+      fileStatus: fileCheck.status,
+      message:
+        fileCheck.message ||
+        `Uploaded file "${fileName}" failed PDF integrity validation (${fileCheck.status}).`,
+      httpStatus:
+        fileCheck.status === "empty" ||
+        fileCheck.status === "invalid_magic_bytes"
+          ? 400
+          : 422,
+      startedAt,
+      recordId,
+    });
   }
 
   try {
@@ -222,6 +407,29 @@ export async function POST(request: Request) {
       } catch {
         // Keep raw error text
       }
+
+      // Map password-protected / corrupted PDF errors from Gemini to clean structured FAILED payloads
+      if (/password|encrypt|protected/i.test(googleMessage)) {
+        return buildStructuredFileFailureResponse({
+          fileName,
+          fileStatus: "encrypted",
+          message: `Password-protected / encrypted PDF rejected by extraction engine: ${googleMessage}`,
+          httpStatus: 422,
+          startedAt,
+          recordId,
+        });
+      }
+      if (/corrupt|malformed|no pages|invalid.*pdf|unable to process/i.test(googleMessage)) {
+        return buildStructuredFileFailureResponse({
+          fileName,
+          fileStatus: "corrupted",
+          message: `Corrupted or unreadable PDF rejected by extraction engine: ${googleMessage}`,
+          httpStatus: 422,
+          startedAt,
+          recordId,
+        });
+      }
+
       return NextResponse.json(
         { error: `Gemini PDF API (${geminiResponse.status}): ${googleMessage}` },
         {
@@ -245,16 +453,33 @@ export async function POST(request: Request) {
         .join("") ?? "";
 
     if (!rawResponseText.trim()) {
-      return NextResponse.json(
-        {
-          error:
-            "No readable text found — Gemini returned an empty response for this PDF.",
-        },
-        { status: 502 }
-      );
+      return buildStructuredFileFailureResponse({
+        fileName,
+        fileStatus: "corrupted",
+        message:
+          "No readable text found — Gemini returned an empty response for this PDF.",
+        httpStatus: 422,
+        startedAt,
+        recordId,
+      });
     }
 
-    const parsed = parseJsonResponse(rawResponseText);
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = parseJsonResponse(rawResponseText);
+    } catch (parseErr) {
+      return buildStructuredFileFailureResponse({
+        fileName,
+        fileStatus: "corrupted",
+        message:
+          parseErr instanceof Error
+            ? `Failed to parse extracted PDF structure: ${parseErr.message}`
+            : "Extraction output was malformed JSON.",
+        httpStatus: 422,
+        startedAt,
+        recordId,
+      });
+    }
 
     const rawLines: PdfRawLine[] = Array.isArray(parsed.raw_lines)
       ? parsed.raw_lines
@@ -297,6 +522,7 @@ export async function POST(request: Request) {
                 typeof obj.source_text === "string"
                   ? obj.source_text.trim()
                   : undefined,
+              missing_reason: toNullableString(obj.missing_reason),
             };
           })
           .filter((f): f is NonNullable<typeof f> => f !== null)
@@ -308,10 +534,28 @@ export async function POST(request: Request) {
             const obj = (entry ?? {}) as Record<string, unknown>;
             const item = toNullableString(obj.item);
             if (!item) return null;
+            const rawAmountStr =
+              toNullableString(obj.raw_amount) ??
+              (typeof obj.amount === "string" ? obj.amount.trim() : null);
+            const normalizedAmt = parseNormalizedNumber(
+              obj.amount ?? rawAmountStr
+            ).value;
+            const normalizedUnit =
+              obj.unit_price !== undefined && obj.unit_price !== null
+                ? parseNormalizedNumber(obj.unit_price).value
+                : null;
+            const mergedFrom = Array.isArray(obj.merged_from_pages)
+              ? obj.merged_from_pages
+                  .map((p) => Math.round(Number(p)))
+                  .filter((p) => Number.isFinite(p) && p >= 1)
+              : undefined;
+
             return {
               item,
               qty: toNullableNumber(obj.qty) ?? 1,
-              amount: toNullableNumber(obj.amount) ?? 0,
+              unit_price: normalizedUnit,
+              amount: normalizedAmt ?? 0,
+              raw_amount: rawAmountStr,
               confidence: Math.max(
                 0,
                 Math.min(100, Math.round(toNullableNumber(obj.confidence) ?? 0))
@@ -321,6 +565,8 @@ export async function POST(request: Request) {
                 Math.round(toNullableNumber(obj.line_number) ?? 1)
               ),
               page: Math.max(1, Math.round(toNullableNumber(obj.page) ?? 1)),
+              merged_from_pages:
+                mergedFrom && mergedFrom.length > 0 ? mergedFrom : undefined,
               source_text:
                 typeof obj.source_text === "string"
                   ? obj.source_text.trim()
@@ -328,6 +574,23 @@ export async function POST(request: Request) {
             };
           })
           .filter((x): x is NonNullable<typeof x> => x !== null)
+      : [];
+
+    const pageMetadata: PdfPageMeta[] = Array.isArray(parsed.page_metadata)
+      ? parsed.page_metadata
+          .map((entry) => {
+            const obj = (entry ?? {}) as Record<string, unknown>;
+            const page = Math.max(1, Math.round(toNullableNumber(obj.page) ?? 1));
+            const orientation: "portrait" | "landscape" =
+              obj.orientation === "landscape" ? "landscape" : "portrait";
+            return {
+              page,
+              type: normalizePageClass(obj.type),
+              orientation,
+              notes: toNullableString(obj.notes) ?? undefined,
+            };
+          })
+          .sort((a, b) => a.page - b.page)
       : [];
 
     const unreadableLines = Array.isArray(parsed.unreadable_lines)
@@ -353,9 +616,12 @@ export async function POST(request: Request) {
       1,
       Math.round(
         toNullableNumber(parsed.page_count) ??
-          (rawLines.length > 0
-            ? Math.max(...rawLines.map((l) => l.page))
-            : 1)
+          Math.max(
+            rawLines.length > 0 ? Math.max(...rawLines.map((l) => l.page)) : 1,
+            pageMetadata.length > 0
+              ? Math.max(...pageMetadata.map((p) => p.page))
+              : 1
+          )
       )
     );
 
@@ -368,17 +634,21 @@ export async function POST(request: Request) {
       raw_lines: rawLines,
       structured_fields: structuredFields,
       line_items: lineItems,
+      page_metadata: pageMetadata,
+      amount_in_words: toNullableString(parsed.amount_in_words),
+      doc_type: toNullableString(parsed.doc_type),
       merchant: toNullableString(parsed.merchant),
       date: toNullableString(parsed.date),
       billNo: toNullableString(parsed.billNo),
       currency: toNullableString(parsed.currency),
       subtotal: toNullableNumber(parsed.subtotal),
       tax: toNullableNumber(parsed.tax),
+      discount: toNullableNumber(parsed.discount),
       total: toNullableNumber(parsed.total),
       summary:
         toNullableString(parsed.summary) ??
         (noContent
-          ? "No readable text found — the PDF appears to be empty, corrupted, or image-only without legible text."
+          ? "No readable text found — the PDF appears to be blank, corrupted, or image-only without legible text."
           : `Extracted ${structuredFields.length} field(s) and ${lineItems.length} item(s) across ${pageCount} page(s).`),
       accuracy: noContent
         ? 0
@@ -387,6 +657,8 @@ export async function POST(request: Request) {
             Math.min(100, Math.round(toNullableNumber(parsed.accuracy) ?? 0))
           ),
       page_count: pageCount,
+      file_status: "ok",
+      file_error: null,
       unreadable_lines: unreadableLines,
     });
 
@@ -394,8 +666,14 @@ export async function POST(request: Request) {
     const extractedJson: Record<string, unknown> = {
       source: "Live Gemini PDF Extraction",
       model: modelUsed,
+      pdf_version: fileCheck.pdfVersion,
+      file_status: analysis.file_status,
+      file_error: analysis.file_error,
       status: noContent ? "unreadable" : "verified",
+      doc_type: analysis.doc_type,
       page_count: analysis.page_count,
+      page_metadata: analysis.page_metadata,
+      normalized_summary: analysis.normalized_summary,
       raw_text: analysis.raw_text,
       raw_lines: analysis.raw_lines,
       structured_fields: analysis.structured_fields,
@@ -448,7 +726,7 @@ export async function POST(request: Request) {
         qualityNotes: `Week 2 Validation: ${analysis.validation_status} (${analysis.issues.length} issue${analysis.issues.length === 1 ? "" : "s"} found).`,
         accuracy: analysis.accuracy,
         processingTime,
-        status: "Completed",
+        status: noContent ? "Failed" : "Completed",
         availability:
           analysis.validation_status === "PASSED"
             ? `PASSED (${analysis.accuracy}% conf)`
@@ -465,14 +743,17 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("POST /api/analyze-pdf error:", error);
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? `PDF analysis failed: ${error.message}`
-            : "Failed to analyze PDF with Gemini.",
-      },
-      { status: 500 }
-    );
+    const message =
+      error instanceof Error
+        ? `PDF analysis failed: ${error.message}`
+        : "Failed to analyze PDF with Gemini.";
+    return buildStructuredFileFailureResponse({
+      fileName,
+      fileStatus: "corrupted",
+      message,
+      httpStatus: 500,
+      startedAt,
+      recordId,
+    });
   }
 }
