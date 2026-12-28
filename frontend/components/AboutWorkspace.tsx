@@ -6,10 +6,16 @@ import {
   ArrowRight,
   AudioLines,
   BarChart3,
+  Bot,
   Check,
   CheckCircle2,
   Database,
+  FileSpreadsheet,
   FileText,
+  GitBranch,
+  Layers,
+  ShieldCheck,
+  Sparkles,
   Star,
   Target,
   ThumbsUp,
@@ -62,6 +68,57 @@ const TEAM_MEMBERS = [
     ],
     avatarClass:
       "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300",
+  },
+];
+
+const STANDOUT_FEATURES = [
+  {
+    title: "IRO AI Knowledge Assistant",
+    description:
+      "Full-screen cinematic assistant connected to NEXORA's live knowledge base, tech stack, and real-time processing stats.",
+    icon: Bot,
+    badgeClass:
+      "border-cyan-200 bg-cyan-50 text-cyan-700 dark:border-cyan-500/35 dark:bg-cyan-500/15 dark:text-cyan-300",
+  },
+  {
+    title: "21+ Supported Input Formats",
+    description:
+      "Handles receipts, invoices, multi-page PDFs, blurred scans, CSV tables, and audio recordings from a single workspace.",
+    icon: Layers,
+    badgeClass:
+      "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300",
+  },
+  {
+    title: "Before vs. After Verification",
+    description:
+      "Side-by-side raw document vs. crystal-clear restored preview with hover-to-pinpoint error lines and instant auto-corrections.",
+    icon: Sparkles,
+    badgeClass:
+      "border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-500/35 dark:bg-purple-500/15 dark:text-purple-300",
+  },
+  {
+    title: "Dynamic Processing Pipeline",
+    description:
+      "Interactive 5-stage visual flowchart with glowing S-curved connectors adapting dynamically to every uploaded document's checks.",
+    icon: GitBranch,
+    badgeClass:
+      "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300",
+  },
+  {
+    title: "Advanced Summary & Analytics",
+    description:
+      "Structured field extraction, math/GST cross-checks, confidence scoring, and one-click JSON, CSV, and Corrected PDF exports.",
+    icon: FileSpreadsheet,
+    badgeClass:
+      "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300",
+  },
+  {
+    title: "Smart Guardrails & Persistence",
+    description:
+      "Detects corrupted, empty, or oversized files gracefully, runs OpenCV.js restoration fallbacks, and saves records securely.",
+    icon: ShieldCheck,
+    badgeClass:
+      "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300",
   },
 ];
 
@@ -274,6 +331,46 @@ export function AboutWorkspace() {
               </div>
             </article>
           ))}
+        </div>
+      </section>
+
+      {/* Why NEXORA Stands Out */}
+      <section className="space-y-4 pt-2">
+        <div>
+          <h2 className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-cyan-700 md:text-2xl dark:text-cyan-400">
+            <Sparkles className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+            Why NEXORA Stands Out
+          </h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+            Built for speed, accuracy, and crystal-clear verification across
+            messy real-world inputs.
+          </p>
+        </div>
+
+        <div className="focus-group grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {STANDOUT_FEATURES.map((feat) => {
+            const Icon = feat.icon;
+            return (
+              <article
+                key={feat.title}
+                className="nebula-card-grid flex flex-col gap-3 rounded-2xl border border-slate-200/90 p-5 dark:border-slate-700/80"
+              >
+                <div
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl border ${feat.badgeClass}`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 sm:text-[15px] dark:text-white">
+                    {feat.title}
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-[13px] dark:text-slate-300">
+                    {feat.description}
+                  </p>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
 
