@@ -55,25 +55,30 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className="relative min-h-full font-sans antialiased">
-        <video
-          src="/bg-animation.mp4"
-          autoPlay
-          loop
-          muted
-          playsInline
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-20 h-full w-full object-cover opacity-35"
-        />
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 bg-white/40 dark:bg-slate-950/60"
-        />
-        <AuthSessionProvider>
-          <IroAssistantProvider>
-            <AppShell>{children}</AppShell>
-            <IroAssistant />
-          </IroAssistantProvider>
-        </AuthSessionProvider>
+          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        >
+          <video
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-hidden="true"
+            className="bg-nexora-video h-full w-full object-cover opacity-20"
+          >
+            <source src="/bg-nexora.mp4" type="video/mp4" />
+          </video>
+          <div className="absolute inset-0 bg-white/65 dark:bg-slate-950/75" />
+        </div>
+        <div className="relative z-10 min-h-screen">
+          <AuthSessionProvider>
+            <IroAssistantProvider>
+              <AppShell>{children}</AppShell>
+              <IroAssistant />
+            </IroAssistantProvider>
+          </AuthSessionProvider>
+        </div>
       </body>
     </html>
   );
