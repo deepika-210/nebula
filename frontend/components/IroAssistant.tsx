@@ -116,8 +116,28 @@ function IroFloatingWidget() {
   const [kbLoaded, setKbLoaded] = useState(false);
   const [kbError, setKbError] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
   const counterRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Lock background scroll & close on Escape while IRO full-screen mode is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        close();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, close]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -237,11 +257,34 @@ function IroFloatingWidget() {
   };
 
   return (
-    <div className="fixed right-6 bottom-6 z-[9999] flex flex-col items-end gap-3">
+    <>
+      {/* Full-Screen Cinematic Video Backdrop */}
+      {isOpen && (
+        <div
+          aria-hidden="true"
+          className="modal-backdrop-in fixed inset-0 z-40 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-slate-950 transition-opacity duration-300"
+        >
+          {!videoFailed && (
+            <video
+              autoPlay
+              loop
+              muted
+              playsInline
+              onError={() => setVideoFailed(true)}
+              className="iro-cinematic-video h-full w-full object-cover"
+            >
+              <source src="/iro-bg.mp4" type="video/mp4" />
+            </video>
+          )}
+          <div className="pointer-events-none absolute inset-0 bg-slate-950/15" />
+        </div>
+      )}
+
+      {/* Floating Chatbox (bottom-right, above backdrop) */}
       {isOpen && (
         <section
           aria-label="IRO AI Assistant"
-          className="modal-panel-in w-[calc(100vw-2.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95"
+          className="modal-panel-in fixed right-6 bottom-20 z-50 w-[calc(100vw-2.5rem)] max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-slate-200 bg-gradient-to-r from-blue-50 via-indigo-50/70 to-white px-4 py-3 dark:border-slate-800 dark:from-blue-950/60 dark:via-indigo-950/40 dark:to-slate-900">
@@ -280,7 +323,7 @@ function IroFloatingWidget() {
               type="button"
               onClick={close}
               aria-label="Close IRO AI Assistant"
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              className="cursor-pointer rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
             >
               <X className="h-4 w-4" />
             </button>
@@ -358,22 +401,32 @@ function IroFloatingWidget() {
         </section>
       )}
 
-      {/* Floating Trigger Pill */}
+      {/* Floating Toggle Button (bottom-right, shows × when open) */}
       <button
         type="button"
         onClick={toggle}
         aria-expanded={isOpen}
-        aria-label="Toggle Iro AI Assistant"
-        className="group inline-flex cursor-pointer items-center gap-2.5 rounded-full border border-emerald-200/90 bg-white/95 py-2 pr-4 pl-2 text-sm font-semibold text-slate-900 shadow-[0_10px_30px_-6px_rgba(16,185,129,0.28),0_4px_16px_-4px_rgba(37,99,235,0.25)] ring-1 ring-blue-500/15 backdrop-blur-md transition-all duration-200 hover:scale-105 hover:border-blue-400/80 hover:shadow-[0_14px_34px_-6px_rgba(37,99,235,0.34),0_6px_18px_-4px_rgba(16,185,129,0.3)] dark:border-emerald-500/40 dark:bg-slate-900/95 dark:text-slate-100"
+        aria-label={isOpen ? "Close Iro AI Assistant" : "Toggle Iro AI Assistant"}
+        className={`group fixed right-6 bottom-5 z-50 inline-flex cursor-pointer items-center font-semibold backdrop-blur-md transition-all duration-200 hover:scale-105 ${
+          isOpen
+            ? "h-12 w-12 justify-center rounded-full border border-slate-600/80 bg-slate-900/90 text-white shadow-2xl hover:border-rose-400/70 hover:bg-slate-800"
+            : "gap-2.5 rounded-full border border-emerald-200/90 bg-white/95 py-2 pr-4 pl-2 text-sm text-slate-900 shadow-[0_10px_30px_-6px_rgba(16,185,129,0.28),0_4px_16px_-4px_rgba(37,99,235,0.25)] ring-1 ring-blue-500/15 hover:border-blue-400/80 hover:shadow-[0_14px_34px_-6px_rgba(37,99,235,0.34),0_6px_18px_-4px_rgba(16,185,129,0.3)] dark:border-emerald-500/40 dark:bg-slate-900/95 dark:text-slate-100"
+        }`}
       >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 via-cyan-500 to-emerald-500 text-white shadow-sm transition-transform duration-200 group-hover:rotate-6">
-          <Sparkles className="h-4 w-4" />
-        </span>
-        <span className="bg-gradient-to-r from-blue-700 to-emerald-600 bg-clip-text font-bold text-transparent dark:from-blue-400 dark:to-emerald-400">
-          Iro
-        </span>
-        <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+        {isOpen ? (
+          <X className="h-5 w-5" />
+        ) : (
+          <>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 via-cyan-500 to-emerald-500 text-white shadow-sm transition-transform duration-200 group-hover:rotate-6">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <span className="bg-gradient-to-r from-blue-700 to-emerald-600 bg-clip-text font-bold text-transparent dark:from-blue-400 dark:to-emerald-400">
+              Iro
+            </span>
+            <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]" />
+          </>
+        )}
       </button>
-    </div>
+    </>
   );
 }

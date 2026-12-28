@@ -71,7 +71,7 @@ export function Navbar() {
   }, [settingsOpen, profileOpen]);
 
   return (
-    <header className="nebula-navbar sticky top-0 z-40 w-full">
+    <header className="nebula-navbar sticky top-0 z-50 w-full">
       <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         {/* Left: Brand Logo */}
         <div className="flex shrink-0 items-center">
