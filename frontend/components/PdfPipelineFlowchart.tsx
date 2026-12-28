@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   ChevronDown,
   Cpu,
@@ -85,6 +84,82 @@ function getStageColors(state: StageState, isSelected: boolean) {
         label: "Passed",
       };
   }
+}
+
+function getConnectorColor(fromIndex: number, nextStage: PipelineStage): {
+  color: string;
+  skipped: boolean;
+} {
+  if (nextStage.state === "skipped") {
+    return { color: "#475569", skipped: true };
+  }
+  switch (fromIndex) {
+    case 0:
+      return { color: "#f59e0b", skipped: false }; // Stage 1 -> 2: Amber / Orange
+    case 1:
+      return { color: "#10b981", skipped: false }; // Stage 2 -> 3: Emerald / Teal
+    case 2:
+      return { color: "#3b82f6", skipped: false }; // Stage 3 -> 4: Blue
+    case 3:
+    default:
+      // Stage 4 -> 5: Emerald if Stage 5 passed (0 issues/warnings), else Red / Coral
+      return {
+        color: nextStage.state === "passed" ? "#10b981" : "#f43f5e",
+        skipped: false,
+      };
+  }
+}
+
+function StageConnector({
+  fromIndex,
+  nextStage,
+}: {
+  fromIndex: number;
+  nextStage: PipelineStage;
+}) {
+  const { color, skipped } = getConnectorColor(fromIndex, nextStage);
+  const svgFilter = skipped ? "none" : `drop-shadow(0 0 6px ${color})`;
+
+  const svgArrow = (className?: string) => (
+    <svg
+      width="44"
+      height="64"
+      viewBox="0 0 44 64"
+      fill="none"
+      overflow="visible"
+      aria-hidden="true"
+      className={className}
+      style={{ filter: svgFilter }}
+    >
+      <path
+        d="M 3 22 C 19 22, 20 42, 38 42"
+        stroke={color}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <path
+        d="M 31 35 L 39 42 L 31 49"
+        stroke={color}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </svg>
+  );
+
+  return (
+    <>
+      <div className="hidden shrink-0 items-center justify-center lg:flex">
+        {svgArrow()}
+      </div>
+      <div className="flex items-center justify-center py-0.5 lg:hidden">
+        {svgArrow("rotate-90")}
+      </div>
+    </>
+  );
 }
 
 export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
@@ -446,9 +521,9 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
       </h2>
 
       <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-6 dark:border-slate-700/80">
-        {/* Horizontal 5-Stage Arrow-Connected Flowchart */}
-        <div className="overflow-x-auto pb-2">
-          <div className="flex min-w-[920px] items-stretch gap-2 lg:min-w-0">
+        {/* 5-Stage Glowing S-Curved Arrow Flowchart */}
+        <div className="pb-2">
+          <div className="flex flex-col items-stretch gap-1 lg:flex-row lg:items-stretch lg:gap-0">
             {stages.map((stage, idx) => {
               const Icon = stage.icon;
               const isSelected = expandedStageId === stage.id;
@@ -463,7 +538,10 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
                       : CheckCircle2;
 
               return (
-                <div key={stage.id} className="flex flex-1 items-center gap-2">
+                <div
+                  key={stage.id}
+                  className="flex flex-1 flex-col items-stretch lg:flex-row lg:items-center"
+                >
                   <button
                     type="button"
                     onClick={() =>
@@ -525,7 +603,10 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
                   </button>
 
                   {idx < stages.length - 1 && (
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
+                    <StageConnector
+                      fromIndex={idx}
+                      nextStage={stages[idx + 1]}
+                    />
                   )}
                 </div>
               );
