@@ -14,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { DbRecord } from "@/lib/recordTypes";
+import { isScannedOrBlurryPdf } from "@/lib/pdfPageRenderer";
 import {
   getIssueResolutionStatus,
   type PdfLineItem,
@@ -218,6 +219,7 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
       issueTypes.has("ambiguous_date");
     const hasUnreadable = issueTypes.has("unreadable_line");
     const hasLowConfidence = issueTypes.has("low_confidence");
+    const isScannedPdf = isScannedOrBlurryPdf(record);
 
     const hasMergedPages =
       pageCount > 1 ||
@@ -289,6 +291,10 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
     const stage2Checks: string[] = [];
     if (!hasFileFailure) {
       stage2Badges.push("Visual-first multimodal OCR");
+      if (isScannedPdf) {
+        stage2Badges.push("Visual/OCR Restoration");
+        stage2Badges.push("Canvas/OpenCV Enhancement");
+      }
       if (hasMergedPages) stage2Badges.push("Multi-page merging");
       if (hasLandscape) stage2Badges.push("Landscape page handling");
       if (hasBlankOrSep) stage2Badges.push("Blank / separator tagging");
@@ -300,6 +306,11 @@ export function PdfPipelineFlowchart({ record }: { record: DbRecord }) {
       stage2Checks.push(
         `Read ${rawLines.length} line(s) across ${Math.max(1, pageCount)} page(s) visually first to avoid 0/O, 1/l/I, and 5/S confusions.`
       );
+      if (isScannedPdf) {
+        stage2Checks.push(
+          "Detected scanned/blurry PDF — applied non-destructive Visual/OCR Restoration (denoise, CLAHE contrast boost, unsharp sharpening, and deskew when paper edges are visible)."
+        );
+      }
       if (hasMergedPages) {
         stage2Checks.push(
           "Merged multi-page tables and wrapped rows without duplicating repeated headers."
