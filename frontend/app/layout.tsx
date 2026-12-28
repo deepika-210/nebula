@@ -57,7 +57,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="relative min-h-full font-sans antialiased">
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
         >
           <video
             autoPlay
@@ -65,11 +65,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             muted
             playsInline
             aria-hidden="true"
-            className="bg-nexora-video h-full w-full object-cover opacity-20"
+            className="bg-nexora-video h-full w-full object-cover opacity-55"
           >
             <source src="/bg-nexora.mp4" type="video/mp4" />
           </video>
-          <div className="absolute inset-0 bg-white/65 dark:bg-slate-950/75" />
+          <div className="absolute inset-0 bg-white/40 dark:bg-slate-950/45" />
         </div>
         <div className="relative z-10 min-h-screen">
           <AuthSessionProvider>
