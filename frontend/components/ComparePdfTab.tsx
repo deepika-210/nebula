@@ -1,14 +1,23 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import {
   AlertCircle,
   AlertTriangle,
   Check,
-  CheckCircle2,
+  ChevronDown,
   Code2,
   Copy,
   Download,
+  ExternalLink,
   FileCode2,
   FileDown,
   FileText,
@@ -21,6 +30,8 @@ import {
 import type { DbRecord } from "@/lib/recordTypes";
 import { triggerFileDownload } from "@/lib/compareData";
 import { exportCorrectedPdf } from "@/lib/exportCorrectedPdf";
+import { useUploadedFiles } from "./UploadedFilesProvider";
+import { PdfPipelineFlowchart } from "./PdfPipelineFlowchart";
 import {
   getIssueResolutionStatus,
   type PdfIssueType,
@@ -32,132 +43,72 @@ import {
   type PdfVerificationIssue,
 } from "@/lib/verification/pdfVerifier";
 
-function formatAmount(
-  val: number | null | undefined,
-  currency?: string | null
-): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) return "—";
-  const formatted = val.toLocaleString("en-US", {
-    minimumFractionDigits: Number.isInteger(val) ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
-  if (!currency) return formatted;
-  return `${currency}${formatted}`;
-}
+type Severity = "critical" | "warning";
 
-function getIssueMeta(type: PdfIssueType) {
+function getIssueSeverity(type: PdfIssueType): Severity {
   switch (type) {
     case "file_error":
-      return {
-        label: "File Error",
-        rowClass:
-          "border-l-4 border-l-rose-700 bg-rose-50 dark:bg-rose-950/45",
-        badgeClass:
-          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/45 dark:bg-rose-500/20 dark:text-rose-200",
-        cardClass:
-          "border-rose-300 bg-rose-50/90 dark:border-rose-500/40 dark:bg-rose-950/35",
-      };
-    case "missing_field":
-      return {
-        label: "Missing Field",
-        rowClass:
-          "border-l-4 border-l-rose-500 bg-rose-50/90 dark:bg-rose-950/35",
-        badgeClass:
-          "border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300",
-        cardClass:
-          "border-rose-200 bg-rose-50/70 dark:border-rose-500/30 dark:bg-rose-950/25",
-      };
     case "math_mismatch":
-      return {
-        label: "Math Mismatch",
-        rowClass:
-          "border-l-4 border-l-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30",
-        badgeClass:
-          "border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-200",
-        cardClass:
-          "border-rose-300 bg-rose-50/80 dark:border-rose-500/35 dark:bg-rose-950/30",
-      };
-    case "duplicate_item":
-      return {
-        label: "Duplicate Item",
-        rowClass:
-          "border-l-4 border-l-purple-500 bg-purple-50/85 dark:bg-purple-950/30",
-        badgeClass:
-          "border-purple-300 bg-purple-100 text-purple-800 dark:border-purple-500/40 dark:bg-purple-500/20 dark:text-purple-200",
-        cardClass:
-          "border-purple-300 bg-purple-50/70 dark:border-purple-500/30 dark:bg-purple-950/25",
-      };
     case "cross_page_conflict":
-      return {
-        label: "Cross-Page Conflict",
-        rowClass:
-          "border-l-4 border-l-rose-600 bg-rose-50/90 dark:bg-rose-950/40",
-        badgeClass:
-          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
-        cardClass:
-          "border-rose-300 bg-rose-50/80 dark:border-rose-500/35 dark:bg-rose-950/30",
-      };
     case "amount_words_mismatch":
-      return {
-        label: "Words vs. Number",
-        rowClass:
-          "border-l-4 border-l-rose-500 bg-rose-50/85 dark:bg-rose-950/35",
-        badgeClass:
-          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
-        cardClass:
-          "border-rose-300 bg-rose-50/75 dark:border-rose-500/35 dark:bg-rose-950/30",
-      };
     case "invalid_date":
-      return {
-        label: "Invalid Date",
-        rowClass:
-          "border-l-4 border-l-rose-500 bg-rose-50/85 dark:bg-rose-950/35",
-        badgeClass:
-          "border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-200",
-        cardClass:
-          "border-rose-300 bg-rose-50/75 dark:border-rose-500/35 dark:bg-rose-950/30",
-      };
-    case "ambiguous_date":
-      return {
-        label: "Ambiguous Date",
-        rowClass:
-          "border-l-4 border-l-amber-500 bg-amber-50/85 dark:bg-amber-950/30",
-        badgeClass:
-          "border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200",
-        cardClass:
-          "border-amber-300 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-950/25",
-      };
     case "date_conflict":
-      return {
-        label: "Date Conflict",
-        rowClass:
-          "border-l-4 border-l-amber-500 bg-amber-50/90 dark:bg-amber-950/35",
-        badgeClass:
-          "border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200",
-        cardClass:
-          "border-amber-300 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-950/25",
-      };
-    case "unreadable_line":
-      return {
-        label: "Unreadable / Disturbed",
-        rowClass:
-          "border-l-4 border-l-orange-500 bg-orange-50/90 dark:bg-orange-950/35",
-        badgeClass:
-          "border-orange-300 bg-orange-100 text-orange-800 dark:border-orange-500/40 dark:bg-orange-500/20 dark:text-orange-200",
-        cardClass:
-          "border-orange-300 bg-orange-50/70 dark:border-orange-500/30 dark:bg-orange-950/25",
-      };
+      return "critical";
     default:
-      return {
-        label: "Low Confidence",
-        rowClass:
-          "border-l-4 border-l-amber-400 bg-amber-50/75 dark:bg-amber-950/25",
-        badgeClass:
-          "border-amber-200 bg-amber-100 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300",
-        cardClass:
-          "border-amber-200 bg-amber-50/60 dark:border-amber-500/25 dark:bg-amber-950/20",
-      };
+      return "warning";
   }
+}
+
+function getIssueLabel(type: PdfIssueType): string {
+  switch (type) {
+    case "file_error":
+      return "File Error";
+    case "missing_field":
+      return "Missing Field";
+    case "math_mismatch":
+      return "Math Mismatch";
+    case "duplicate_item":
+      return "Duplicate Item";
+    case "cross_page_conflict":
+      return "Cross-Page Conflict";
+    case "amount_words_mismatch":
+      return "Words vs. Number";
+    case "invalid_date":
+      return "Invalid Date";
+    case "ambiguous_date":
+      return "Ambiguous Date";
+    case "date_conflict":
+      return "Date Conflict";
+    case "unreadable_line":
+      return "Unreadable Line";
+    default:
+      return "Low Confidence";
+  }
+}
+
+function getSeverityStyles(severity: Severity) {
+  if (severity === "critical") {
+    return {
+      rowClass:
+        "border-l-4 border-l-rose-500 bg-rose-50/90 text-slate-900",
+      activeRing: "ring-2 ring-inset ring-rose-500 bg-rose-100/90",
+      badgeClass: "border-rose-300 bg-rose-100 text-rose-800",
+      cardClass:
+        "border-rose-300/90 bg-rose-50/70 dark:border-rose-500/40 dark:bg-rose-950/25",
+      activeCardRing: "ring-2 ring-rose-500/50",
+      strokeColor: "#f43f5e", // rose-500
+    };
+  }
+  return {
+    rowClass:
+      "border-l-4 border-l-amber-400 bg-amber-50/85 text-slate-900",
+    activeRing: "ring-2 ring-inset ring-amber-500 bg-amber-100/90",
+    badgeClass: "border-amber-300 bg-amber-100 text-amber-800",
+    cardClass:
+      "border-amber-300/90 bg-amber-50/65 dark:border-amber-500/35 dark:bg-amber-950/20",
+    activeCardRing: "ring-2 ring-amber-500/50",
+    strokeColor: "#f59e0b", // amber-500
+  };
 }
 
 function getPageClassBadge(type: PdfPageMeta["type"]) {
@@ -171,8 +122,31 @@ function getPageClassBadge(type: PdfPageMeta["type"]) {
     case "non_document":
       return "border-orange-200 bg-orange-50 text-orange-700";
     default:
-      return "border-emerald-200 bg-emerald-50 text-emerald-700";
+      return "border-cyan-200 bg-cyan-50 text-cyan-700";
   }
+}
+
+function formatAmount(
+  val: number | null | undefined,
+  currency?: string | null
+): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return "—";
+  const formatted = val.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(val) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return currency ? `${currency}${formatted}` : formatted;
+}
+
+interface PointerGeom {
+  width: number;
+  height: number;
+  pathD: string;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  color: string;
 }
 
 export function ComparePdfTab({
@@ -182,43 +156,94 @@ export function ComparePdfTab({
   record: DbRecord;
   onRecordUpdated?: (updated: DbRecord) => void;
 }) {
+  const { getPreview } = useUploadedFiles();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const paperScrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lineRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const issueCardRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
-  const [viewMode, setViewMode] = useState<"structured" | "json" | "markdown">(
-    "structured"
-  );
+  const [beforeViewMode, setBeforeViewMode] = useState<"lines" | "raw">("lines");
+  const [infoViewMode, setInfoViewMode] = useState<
+    "info" | "json" | "markdown"
+  >("info");
+  const [localPdfUrl, setLocalPdfUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [focusedLineKey, setFocusedLineKey] = useState<string | null>(null);
 
-  const extracted = (record.extractedJson ?? {}) as Record<string, unknown>;
-  const rawLines = Array.isArray(extracted.raw_lines)
-    ? (extracted.raw_lines as PdfRawLine[])
-    : [];
-  const structuredFields = Array.isArray(extracted.structured_fields)
-    ? (extracted.structured_fields as PdfStructuredField[])
-    : [];
-  const pdfLineItems: PdfLineItem[] = Array.isArray(extracted.line_items)
-    ? (extracted.line_items as PdfLineItem[])
-    : record.lineItems.map((it, idx) => ({
-        item: it.item,
-        qty: it.qty,
-        amount: it.price,
-        confidence: it.confidence,
-        line_number: idx + 1,
-        page: 1,
-      }));
-  const pageMetadata = Array.isArray(extracted.page_metadata)
-    ? (extracted.page_metadata as PdfPageMeta[])
-    : [];
+  const [hoveredIssueIdx, setHoveredIssueIdx] = useState<number | null>(null);
+  const [lockedIssueIdx, setLockedIssueIdx] = useState<number | null>(null);
+  const [expandedIssues, setExpandedIssues] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [pointer, setPointer] = useState<PointerGeom | null>(null);
+
+  // Clean up object URL on unmount or replace
+  useEffect(() => {
+    return () => {
+      if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
+    };
+  }, [localPdfUrl]);
+
+  const sessionPreview = getPreview(record.fileName);
+  const availableRawPdfUrl =
+    localPdfUrl ||
+    (sessionPreview?.mimeType === "application/pdf"
+      ? sessionPreview.dataUrl
+      : null);
+
+  const extracted = useMemo(
+    () => (record.extractedJson ?? {}) as Record<string, unknown>,
+    [record.extractedJson]
+  );
+
+  const rawLines = useMemo(
+    () =>
+      Array.isArray(extracted.raw_lines)
+        ? (extracted.raw_lines as PdfRawLine[])
+        : [],
+    [extracted]
+  );
+  const structuredFields = useMemo(
+    () =>
+      Array.isArray(extracted.structured_fields)
+        ? (extracted.structured_fields as PdfStructuredField[])
+        : [],
+    [extracted]
+  );
+  const pdfLineItems = useMemo<PdfLineItem[]>(
+    () =>
+      Array.isArray(extracted.line_items)
+        ? (extracted.line_items as PdfLineItem[])
+        : record.lineItems.map((it, idx) => ({
+            item: it.item,
+            qty: it.qty,
+            amount: it.price,
+            confidence: it.confidence,
+            line_number: idx + 1,
+            page: 1,
+          })),
+    [extracted, record.lineItems]
+  );
+  const pageMetadata = useMemo(
+    () =>
+      Array.isArray(extracted.page_metadata)
+        ? (extracted.page_metadata as PdfPageMeta[])
+        : [],
+    [extracted]
+  );
   const normalizedSummary = (extracted.normalized_summary ??
     null) as PdfNormalizedSummary | null;
-  const issues = Array.isArray(extracted.issues)
-    ? (extracted.issues as PdfVerificationIssue[])
-    : [];
+  const issues = useMemo(
+    () =>
+      Array.isArray(extracted.issues)
+        ? (extracted.issues as PdfVerificationIssue[])
+        : [],
+    [extracted]
+  );
+
   const validationStatus: "PASSED" | "FAILED" | null =
     extracted.validation_status === "PASSED" ||
     extracted.validation_status === "FAILED"
@@ -239,114 +264,152 @@ export function ComparePdfTab({
     pdfLineItems.length > 0 ||
     validationStatus !== null;
 
-  const isFailedOrUnreadable =
-    record.status === "Failed" ||
+  const isFailedFile =
     fileStatus !== "ok" ||
     extracted.status === "error" ||
-    extracted.status === "unreadable";
+    extracted.status === "unreadable" ||
+    record.status === "Failed";
 
-  const errorMessage =
-    fileError ||
-    (typeof extracted.errorMessage === "string" && extracted.errorMessage.trim()
-      ? extracted.errorMessage.trim()
-      : null);
+  const activeIssueIdx = hoveredIssueIdx ?? lockedIssueIdx;
+  const activeIssue =
+    activeIssueIdx !== null ? (issues[activeIssueIdx] ?? null) : null;
+  const activeLineKey = activeIssue
+    ? `${activeIssue.page}:${activeIssue.line_number}`
+    : null;
 
-  // Build financial summary chips dynamically (never show empty/null values)
-  const financialCards: Array<{ label: string; value: string }> = [];
-  if (normalizedSummary) {
-    if (normalizedSummary.subtotal !== null) {
-      financialCards.push({
-        label: "Subtotal",
-        value: formatAmount(normalizedSummary.subtotal, currency),
-      });
+  // Group issues by line key for highlighting in BEFORE document view
+  const issuesByLine = useMemo(() => {
+    const map = new Map<string, PdfVerificationIssue[]>();
+    for (const iss of issues) {
+      const key = `${iss.page}:${iss.line_number}`;
+      const existing = map.get(key) ?? [];
+      existing.push(iss);
+      map.set(key, existing);
     }
-    if (normalizedSummary.tax !== null) {
-      financialCards.push({
-        label: "Tax",
-        value: formatAmount(normalizedSummary.tax, currency),
-      });
-    }
-    if (normalizedSummary.discount !== null) {
-      financialCards.push({
-        label: "Discount",
-        value: `-${formatAmount(normalizedSummary.discount, currency)}`,
-      });
-    }
-    if (normalizedSummary.grand_total !== null) {
-      financialCards.push({
-        label: "Grand Total",
-        value: formatAmount(normalizedSummary.grand_total, currency),
-      });
-    }
-    if (normalizedSummary.amount_paid !== null) {
-      financialCards.push({
-        label: "Amount Paid",
-        value: formatAmount(normalizedSummary.amount_paid, currency),
-      });
-    }
-    if (normalizedSummary.change_or_balance !== null) {
-      financialCards.push({
-        label: "Change / Balance",
-        value: formatAmount(normalizedSummary.change_or_balance, currency),
-      });
-    }
-  } else {
-    if (record.subtotal !== null) {
-      financialCards.push({
-        label: "Subtotal",
-        value: formatAmount(record.subtotal, currency),
-      });
-    }
-    if (record.tax !== null) {
-      financialCards.push({
-        label: "Tax",
-        value: formatAmount(record.tax, currency),
-      });
-    }
-    if (record.total !== null) {
-      financialCards.push({
-        label: "Total",
-        value: formatAmount(record.total, currency),
-      });
-    }
-  }
+    return map;
+  }, [issues]);
 
-  // Group issues by "page:line_number" for instant line-level highlighting
-  const issuesByLine = new Map<string, PdfVerificationIssue[]>();
-  for (const issue of issues) {
-    const key = `${issue.page}:${issue.line_number}`;
-    const existing = issuesByLine.get(key) ?? [];
-    existing.push(issue);
-    issuesByLine.set(key, existing);
-  }
+  // All page numbers from lines & page metadata
+  const pages = useMemo(() => {
+    const set = new Set<number>();
+    for (const l of rawLines) set.add(l.page);
+    for (const pm of pageMetadata) set.add(pm.page);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [rawLines, pageMetadata]);
 
-  // Include all pages from rawLines and pageMetadata (so blank/separator pages are visible too!)
-  const pageSet = new Set<number>();
-  for (const l of rawLines) pageSet.add(l.page);
-  for (const pm of pageMetadata) pageSet.add(pm.page);
-  const pages = Array.from(pageSet).sort((a, b) => a - b);
+  const pageMetaByNum = useMemo(() => {
+    const map = new Map<number, PdfPageMeta>();
+    for (const pm of pageMetadata) map.set(pm.page, pm);
+    return map;
+  }, [pageMetadata]);
 
-  const pageMetaByNum = new Map<number, PdfPageMeta>();
-  for (const pm of pageMetadata) {
-    pageMetaByNum.set(pm.page, pm);
-  }
-
-  const jumpToLine = (page: number, lineNumber: number) => {
-    const key = `${page}:${lineNumber}`;
-    setFocusedLineKey(key);
-    const el = lineRefs.current.get(key);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+  // Compute SVG connector line from active error card -> exact highlighted line
+  const recomputePointer = useCallback(() => {
+    if (activeIssueIdx === null || beforeViewMode !== "lines") {
+      setPointer(null);
+      return;
     }
-    window.setTimeout(() => {
-      setFocusedLineKey((curr) => (curr === key ? null : curr));
-    }, 2400);
+    const issue = issues[activeIssueIdx];
+    const rootEl = rootRef.current;
+    const cardEl = issueCardRefs.current.get(activeIssueIdx);
+    const lineEl = issue
+      ? lineRefs.current.get(`${issue.page}:${issue.line_number}`)
+      : null;
+
+    if (!rootEl || !cardEl || !lineEl || !issue) {
+      setPointer(null);
+      return;
+    }
+
+    const rootRect = rootEl.getBoundingClientRect();
+    const cardRect = cardEl.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
+
+    // Anchor on the right edge of the error card and route cleanly along the right channel into the target line
+    const startX = cardRect.right - rootRect.left;
+    const startY = cardRect.top - rootRect.top + Math.min(26, cardRect.height / 2);
+
+    const endX = lineRect.right - rootRect.left;
+    const endY = lineRect.top - rootRect.top + lineRect.height / 2;
+
+    const railX = Math.max(startX, endX) + 18;
+    const pathD = `M ${startX} ${startY} C ${railX} ${startY}, ${railX} ${endY}, ${endX} ${endY}`;
+
+    const severity = getIssueSeverity(issue.type);
+    const color = getSeverityStyles(severity).strokeColor;
+
+    setPointer({
+      width: rootRect.width + 28,
+      height: rootRect.height,
+      pathD,
+      startX,
+      startY,
+      endX,
+      endY,
+      color,
+    });
+  }, [activeIssueIdx, beforeViewMode, issues]);
+
+  // Auto-scroll target line inside BEFORE view & update SVG pointer
+  useEffect(() => {
+    if (activeIssueIdx === null || beforeViewMode !== "lines") {
+      const clearId = window.requestAnimationFrame(() => setPointer(null));
+      return () => window.cancelAnimationFrame(clearId);
+    }
+
+    const issue = issues[activeIssueIdx];
+    if (!issue) return;
+
+    const lineEl = lineRefs.current.get(`${issue.page}:${issue.line_number}`);
+    const scrollContainer = paperScrollRef.current;
+
+    if (lineEl && scrollContainer) {
+      const lineTop = lineEl.offsetTop;
+      const lineBottom = lineTop + lineEl.offsetHeight;
+      const viewTop = scrollContainer.scrollTop;
+      const viewBottom = viewTop + scrollContainer.clientHeight;
+      if (lineTop < viewTop + 16 || lineBottom > viewBottom - 16) {
+        scrollContainer.scrollTo({
+          top: Math.max(0, lineTop - scrollContainer.clientHeight / 2 + 16),
+          behavior: "smooth",
+        });
+      }
+    }
+
+    const rafId = window.requestAnimationFrame(recomputePointer);
+    const settleTimer = window.setTimeout(recomputePointer, 320);
+
+    const onScrollOrResize = () => {
+      window.requestAnimationFrame(recomputePointer);
+    };
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [activeIssueIdx, beforeViewMode, issues, recomputePointer]);
+
+  const toggleIssueCard = (idx: number) => {
+    setExpandedIssues((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+    setLockedIssueIdx((prev) => (prev === idx ? null : idx));
+    window.setTimeout(recomputePointer, 260);
   };
 
   const runLivePdfAnalysis = async (file: File) => {
     if (analyzing) return;
     setAnalyzing(true);
     setAnalyzeError(null);
+    if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
+    setLocalPdfUrl(URL.createObjectURL(file));
+
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -382,9 +445,7 @@ export function ComparePdfTab({
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      void runLivePdfAnalysis(file);
-    }
+    if (file) void runLivePdfAnalysis(file);
     event.target.value = "";
   };
 
@@ -392,10 +453,82 @@ export function ComparePdfTab({
     event.preventDefault();
     setIsDragging(false);
     const file = event.dataTransfer.files?.[0];
-    if (file) {
-      void runLivePdfAnalysis(file);
-    }
+    if (file) void runLivePdfAnalysis(file);
   };
+
+  // Dynamic financial summary rows (zero hardcoded/empty entries)
+  const financialRows: Array<{ label: string; value: string; corrected?: boolean }> = [];
+  if (normalizedSummary) {
+    if (normalizedSummary.subtotal !== null) {
+      financialRows.push({
+        label: "Subtotal",
+        value: formatAmount(normalizedSummary.subtotal, currency),
+      });
+    }
+    if (normalizedSummary.tax !== null) {
+      financialRows.push({
+        label: "Tax",
+        value: formatAmount(normalizedSummary.tax, currency),
+      });
+    }
+    if (normalizedSummary.discount !== null) {
+      financialRows.push({
+        label: "Discount",
+        value: `-${formatAmount(normalizedSummary.discount, currency)}`,
+      });
+    }
+    if (normalizedSummary.grand_total !== null) {
+      const totalFix = issues.find(
+        (i) =>
+          getIssueResolutionStatus(i) === "Auto-Corrected" &&
+          /^(grand\s*total|total\s*amount|total\s*payable|total\s*due|total\s*fees?|total\s*sales|net\s*total|total)$/i.test(
+            i.field.trim()
+          )
+      );
+      financialRows.push({
+        label: "Reported Total",
+        value: formatAmount(normalizedSummary.grand_total, currency),
+      });
+      if (totalFix?.expected) {
+        financialRows.push({
+          label: "Calculated Sum",
+          value: currency ? `${currency}${totalFix.expected}` : totalFix.expected,
+          corrected: true,
+        });
+      }
+    }
+    if (normalizedSummary.amount_paid !== null) {
+      financialRows.push({
+        label: "Amount Paid",
+        value: formatAmount(normalizedSummary.amount_paid, currency),
+      });
+    }
+    if (normalizedSummary.change_or_balance !== null) {
+      financialRows.push({
+        label: "Change / Balance",
+        value: formatAmount(normalizedSummary.change_or_balance, currency),
+      });
+    }
+  } else {
+    if (record.subtotal !== null) {
+      financialRows.push({
+        label: "Subtotal",
+        value: formatAmount(record.subtotal, currency),
+      });
+    }
+    if (record.tax !== null) {
+      financialRows.push({
+        label: "Tax",
+        value: formatAmount(record.tax, currency),
+      });
+    }
+    if (record.total !== null) {
+      financialRows.push({
+        label: "Reported Total",
+        value: formatAmount(record.total, currency),
+      });
+    }
+  }
 
   const jsonPayload = JSON.stringify(
     Object.keys(extracted).length > 0
@@ -423,24 +556,23 @@ export function ComparePdfTab({
     "",
     `- **Type:** ${record.contentType}`,
     `- **Size:** ${record.sizeLabel}`,
-    validationStatus ? `- **Week 2 Validation:** ${validationStatus}` : null,
-    fileStatus !== "ok" ? `- **File Guardrail:** ${fileStatus}` : null,
-    `- **Summary:** ${record.summary}`,
+    validationStatus ? `- **Validation:** ${validationStatus}` : null,
+    fileStatus !== "ok" ? `- **File Status:** ${fileStatus}` : null,
     "",
     ...(structuredFields.length > 0
       ? [
           "## Extracted Fields",
           ...structuredFields.map(
             (f) =>
-              `- **${f.label}** *(P${f.page}:L${f.line_number}, ${f.confidence}%)*: ${f.value ?? `_(missing${f.missing_reason ? `: ${f.missing_reason}` : ""})_`}`
+              `- **${f.label}** *(P${f.page}:L${f.line_number}, ${f.confidence}%)*: ${f.value ?? "[MISSING]"}`
           ),
           "",
         ]
       : []),
     ...(pdfLineItems.length > 0
       ? [
-          "## Merged Line Items",
-          "| # | Item | Qty | Unit Price | Amount | Line | Conf. |",
+          "## Line Items",
+          "| # | Item | Qty | Unit Price | Amount | Ref | Conf. |",
           "|---|---|---|---|---|---|---|",
           ...pdfLineItems.map(
             (it, idx) =>
@@ -451,15 +583,15 @@ export function ComparePdfTab({
       : []),
     ...(issues.length > 0
       ? [
-          "## Verification Issues",
+          "## Issues & Corrections",
           ...issues.map(
             (iss) =>
-              `- **[${iss.type}] [${getIssueResolutionStatus(iss)}] P${iss.page}:L${iss.line_number} (${iss.field}):** ${iss.message} *(Expected: ${iss.expected ?? "—"} | Found: ${iss.found ?? "—"})*`
+              `- **[${getIssueLabel(iss.type)}] [${getIssueResolutionStatus(iss)}] P${iss.page}:L${iss.line_number}:** ${iss.message}`
           ),
         ]
       : []),
   ]
-    .filter((line): line is string => line !== null)
+    .filter((l): l is string => l !== null)
     .join("\n");
 
   const handleCopyJson = async () => {
@@ -486,7 +618,7 @@ export function ComparePdfTab({
               "Amount",
               "Page",
               "Line",
-              "Merged From Pages",
+              "Merged Pages",
               "Confidence (%)",
             ],
             ...pdfLineItems.map((i, idx) => [
@@ -533,644 +665,718 @@ export function ComparePdfTab({
   const manualReviewCount = issues.length - autoCorrectedCount;
 
   return (
-    <div className="space-y-6">
-      {/* Status & Pipeline Metadata Bar */}
+    <div ref={rootRef} className="relative space-y-8 pb-4">
+      {/* Live SVG Connector Pointer Overlay */}
+      {pointer && (
+        <svg
+          aria-hidden="true"
+          width={pointer.width}
+          height={pointer.height}
+          className="pointer-events-none absolute top-0 left-0 z-30 hidden overflow-visible lg:block"
+        >
+          <path
+            d={pointer.pathD}
+            fill="none"
+            stroke={pointer.color}
+            strokeWidth={2.2}
+            strokeDasharray="5 4"
+            strokeLinecap="round"
+            className="transition-all duration-200"
+          />
+          <circle cx={pointer.startX} cy={pointer.startY} r={4.5} fill={pointer.color} />
+          <polygon
+            points={`${pointer.endX},${pointer.endY} ${pointer.endX + 9},${pointer.endY - 5} ${pointer.endX + 9},${pointer.endY + 5}`}
+            fill={pointer.color}
+          />
+        </svg>
+      )}
+
+      {/* Hidden File Input for Re-run / Inspect */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={handleFileChange}
+      />
+
+      {/* Compact Top Meta Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-medium text-slate-500 dark:text-slate-400">
             {record.contentType} &bull; {record.sizeLabel}
           </span>
-          {hasLiveExtraction && fileStatus === "ok" && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
-              <CheckCircle2 className="h-3 w-3" />
-              Live Gemini PDF Extraction
+          {record.compressedNote && (
+            <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300">
+              {record.compressedNote}
             </span>
           )}
           {validationStatus === "PASSED" && (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Validation: PASSED
+              PASSED
             </span>
           )}
           {validationStatus === "FAILED" && (
             <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300">
               <ShieldAlert className="h-3.5 w-3.5" />
-              Validation: FAILED ({issues.length}{" "}
-              {issues.length === 1 ? "issue" : "issues"})
+              FAILED ({issues.length})
             </span>
           )}
           {autoCorrectedCount > 0 && (
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
               {autoCorrectedCount} Auto-Corrected
             </span>
           )}
           {manualReviewCount > 0 && (
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-amber-800">
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
               {manualReviewCount} Manual Review
             </span>
           )}
         </div>
 
-        <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/pdf,.pdf"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <button
-            type="button"
-            disabled={analyzing}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
-          >
-            {analyzing ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Extracting &amp; Verifying PDF...
-              </>
-            ) : (
-              <>
-                <FileUp className="h-3.5 w-3.5" />
-                {hasLiveExtraction
-                  ? "Re-run PDF Extraction"
-                  : "Extract & Verify PDF"}
-              </>
-            )}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={analyzing}
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+        >
+          {analyzing ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Extracting...
+            </>
+          ) : (
+            <>
+              <FileUp className="h-3.5 w-3.5" />
+              {hasLiveExtraction ? "Re-run Extraction" : "Extract & Verify PDF"}
+            </>
+          )}
+        </button>
       </div>
 
       {analyzeError && (
         <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
           <span>{analyzeError}</span>
         </div>
       )}
 
-      {isFailedOrUnreadable && rawLines.length === 0 && (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 px-5 py-4 text-xs text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/35 dark:text-rose-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
-          <div className="space-y-1">
-            <p className="font-bold">
+      {isFailedFile && rawLines.length === 0 && (
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-5 text-xs text-rose-900 dark:border-rose-500/35 dark:bg-rose-950/35 dark:text-rose-200">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+          <div>
+            <p className="text-sm font-bold">
               {fileStatus === "encrypted"
-                ? "Encrypted / Password-Protected PDF Detected"
+                ? "Encrypted / Password-Protected PDF"
                 : fileStatus === "invalid_magic_bytes"
                   ? "Invalid PDF Signature (Mismatched Extension)"
                   : fileStatus === "empty"
-                    ? "Empty PDF File (0 Bytes)"
+                    ? "Empty File (0 Bytes)"
                     : fileStatus === "corrupted"
-                      ? "Corrupted or Truncated PDF Detected"
-                      : "Document Extraction Failed or Unreadable"}
+                      ? "Corrupted / Truncated PDF"
+                      : "Document Extraction Failed"}
             </p>
-            <p className="leading-relaxed">
-              {errorMessage || record.summary}
-            </p>
+            <p className="mt-1 leading-relaxed">{fileError || record.summary}</p>
           </div>
         </div>
       )}
 
-      {/* Before vs. After Split View */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* LEFT PANEL: Before / Raw Line-by-Line PDF Text with Pinpointed Highlights */}
-        <section className="nebula-card-grid flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
-            <span className="text-[11px] font-bold tracking-wider text-slate-600 uppercase dark:text-slate-300">
-              Before: Raw Document (Line-by-Line)
-            </span>
-            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              {pages.length > 0
-                ? `${pages.length}p · ${rawLines.length} lines`
-                : record.sizeLabel}
-            </span>
+      {/* =================================================================== */}
+      {/* SECTION 1: BEFORE — RAW DOCUMENT (LINE-BY-LINE VIEW)                */}
+      {/* =================================================================== */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-bold tracking-tight text-cyan-600 md:text-2xl dark:text-cyan-400">
+            BEFORE: RAW DOCUMENT (LINE-BY-LINE VIEW)
+          </h2>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {lockedIssueIdx !== null && (
+              <button
+                type="button"
+                onClick={() => setLockedIssueIdx(null)}
+                className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Clear pinpoint
+              </button>
+            )}
+            {availableRawPdfUrl && (
+              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setBeforeViewMode("lines")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                    beforeViewMode === "lines"
+                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  Line View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBeforeViewMode("raw")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                    beforeViewMode === "raw"
+                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  Raw PDF
+                </button>
+              </div>
+            )}
+            {availableRawPdfUrl && (
+              <a
+                href={availableRawPdfUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-2.5 py-1 text-xs font-semibold text-cyan-700 hover:bg-cyan-100"
+              >
+                Open PDF
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
+        </div>
 
-          <div className="flex-1 bg-slate-50/60 p-4 dark:bg-slate-950/40">
-            {pages.length > 0 && rawLines.length > 0 ? (
-              <div className="max-h-[540px] space-y-4 overflow-y-auto pr-1">
-                {pages.map((pageNum) => {
-                  const pageLines = rawLines
-                    .filter((l) => l.page === pageNum)
-                    .sort((a, b) => a.line_number - b.line_number);
-                  const meta = pageMetaByNum.get(pageNum);
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm dark:border-slate-700/80 dark:bg-slate-900/60">
+          {beforeViewMode === "raw" && availableRawPdfUrl ? (
+            <iframe
+              src={availableRawPdfUrl}
+              title={record.fileName}
+              className="h-[520px] w-full rounded-xl border border-slate-200 bg-white"
+            />
+          ) : rawLines.length > 0 ? (
+            <div
+              ref={paperScrollRef}
+              className="max-h-[440px] space-y-5 overflow-y-auto pr-2"
+            >
+              {pages.map((pageNum) => {
+                const pageLines = rawLines
+                  .filter((l) => l.page === pageNum)
+                  .sort((a, b) => a.line_number - b.line_number);
+                const meta = pageMetaByNum.get(pageNum);
 
-                  return (
-                    <div
-                      key={pageNum}
-                      className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-slate-500 uppercase dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span>Page {pageNum}</span>
-                          {meta && meta.type !== "document" && (
-                            <span
-                              className={`rounded-full border px-2 py-0.5 text-[9.5px] font-semibold normal-case ${getPageClassBadge(meta.type)}`}
-                            >
-                              {meta.type.replaceAll("_", " ")}
-                            </span>
-                          )}
-                          {meta?.orientation === "landscape" && (
-                            <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[9.5px] font-semibold text-sky-700 normal-case">
-                              landscape
-                            </span>
-                          )}
-                        </div>
-                        <span>{pageLines.length} lines</span>
+                return (
+                  <div
+                    key={pageNum}
+                    className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>Page {pageNum}</span>
+                        {meta && meta.type !== "document" && (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold normal-case ${getPageClassBadge(meta.type)}`}
+                          >
+                            {meta.type.replaceAll("_", " ")}
+                          </span>
+                        )}
+                        {meta?.orientation === "landscape" && (
+                          <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 normal-case">
+                            landscape
+                          </span>
+                        )}
                       </div>
+                      <span className="font-mono text-[10.5px] text-slate-500">
+                        {pageLines.length} lines
+                      </span>
+                    </div>
 
-                      {pageLines.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-[11px] text-slate-400 italic">
-                          {meta?.notes ||
-                            "Blank or separator page — no text content detected."}
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                          {pageLines.map((line) => {
-                            const key = `${line.page}:${line.line_number}`;
-                            const lineIssues = issuesByLine.get(key) ?? [];
-                            const hasIssues = lineIssues.length > 0;
-                            const primaryIssue = lineIssues[0];
-                            const issueMeta = primaryIssue
-                              ? getIssueMeta(primaryIssue.type)
-                              : null;
-                            const isFocused = focusedLineKey === key;
+                    {pageLines.length === 0 ? (
+                      <div className="px-4 py-6 text-center text-xs text-slate-400 italic">
+                        {meta?.notes || "Blank / separator page"}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {pageLines.map((line) => {
+                          const key = `${line.page}:${line.line_number}`;
+                          const lineIssues = issuesByLine.get(key) ?? [];
+                          const hasCritical = lineIssues.some(
+                            (i) => getIssueSeverity(i.type) === "critical"
+                          );
+                          const severity: Severity = hasCritical
+                            ? "critical"
+                            : "warning";
+                          const styles = getSeverityStyles(severity);
+                          const isTargeted = activeLineKey === key;
 
-                            return (
-                              <div
-                                key={key}
-                                ref={(el) => {
-                                  if (el) lineRefs.current.set(key, el);
-                                  else lineRefs.current.delete(key);
-                                }}
-                                className={`px-3 py-2 text-xs transition-all ${
-                                  hasIssues && issueMeta
-                                    ? issueMeta.rowClass
-                                    : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                                } ${isFocused ? "ring-2 ring-inset ring-blue-500" : ""}`}
-                              >
-                                <div className="flex items-start gap-2.5">
-                                  <span className="w-7 shrink-0 select-none font-mono text-[10.5px] font-semibold text-slate-400 dark:text-slate-500">
-                                    L{line.line_number}
-                                  </span>
-                                  <span
-                                    className={`flex-1 break-words font-mono text-[11.5px] leading-relaxed ${
-                                      hasIssues
-                                        ? "font-semibold text-slate-900 dark:text-white"
-                                        : "text-slate-700 dark:text-slate-200"
-                                    }`}
-                                  >
-                                    {line.text}
-                                  </span>
-                                </div>
-
-                                {hasIssues && (
-                                  <div className="mt-1.5 ml-9 flex flex-wrap gap-1.5">
+                          return (
+                            <div
+                              key={key}
+                              ref={(el) => {
+                                if (el) lineRefs.current.set(key, el);
+                                else lineRefs.current.delete(key);
+                              }}
+                              className={`px-4 py-2.5 text-xs transition-colors ${
+                                lineIssues.length > 0
+                                  ? styles.rowClass
+                                  : "text-slate-800 hover:bg-slate-50/70"
+                              } ${isTargeted ? styles.activeRing : ""}`}
+                            >
+                              <div className="flex items-start gap-3">
+                                <span className="w-8 shrink-0 select-none font-mono text-[11px] font-semibold text-slate-400">
+                                  L{line.line_number}
+                                </span>
+                                <span
+                                  className={`flex-1 break-words font-mono text-[12px] leading-relaxed ${
+                                    lineIssues.length > 0 ? "font-semibold" : ""
+                                  }`}
+                                >
+                                  {line.text}
+                                </span>
+                                {lineIssues.length > 0 && (
+                                  <div className="flex shrink-0 flex-wrap justify-end gap-1">
                                     {lineIssues.map((iss, idx) => {
-                                      const meta = getIssueMeta(iss.type);
+                                      const issStyles = getSeverityStyles(
+                                        getIssueSeverity(iss.type)
+                                      );
                                       return (
                                         <span
                                           key={`${key}-${idx}`}
-                                          title={iss.message}
-                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+                                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${issStyles.badgeClass}`}
                                         >
-                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                          {meta.label}: {iss.field}
+                                          {getIssueLabel(iss.type)}
                                         </span>
                                       );
                                     })}
                                   </div>
                                 )}
                               </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              /* Upload / Re-analyze dropzone for metadata-only or failed PDFs */
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex min-h-[320px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
-                  isDragging
-                    ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/30"
-                    : "border-slate-300 bg-white/90 hover:border-blue-400 hover:bg-blue-50/30 dark:border-slate-700 dark:bg-slate-900/80"
-                }`}
-              >
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-400">
-                  {analyzing ? (
-                    <Loader2 className="h-6 w-6 animate-spin" />
-                  ) : (
-                    <FileText className="h-6 w-6" />
-                  )}
-                </div>
-                <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  {analyzing
-                    ? "Running Gemini PDF Extraction & Week 2 Verification..."
-                    : isFailedOrUnreadable
-                      ? `Upload a repaired/unlocked copy of "${record.fileName}"`
-                      : `Drop or select "${record.fileName}" to run live verification`}
-                </p>
-                <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Checks PDF magic bytes, encryption, corruption, multi-page
-                  tables, US/EU currency math, date validity, and line-level
-                  disturbances directly via Gemini PDF API.
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* RIGHT PANEL: After / Extracted & Verified Data + Pinpointed Issues */}
-        <section className="nebula-card-grid flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
-            <span className="text-[11px] font-bold tracking-wider text-slate-600 uppercase dark:text-slate-300">
-              After: Extracted &amp; Verified Data
-            </span>
-
-            <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setViewMode("structured")}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
-                  viewMode === "structured"
-                    ? "bg-white text-blue-600 shadow-xs dark:bg-slate-900 dark:text-blue-400"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Table2 className="h-3 w-3" />
-                Tables
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("json")}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
-                  viewMode === "json"
-                    ? "bg-white text-blue-600 shadow-xs dark:bg-slate-900 dark:text-blue-400"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Code2 className="h-3 w-3" />
-                JSON
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("markdown")}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
-                  viewMode === "markdown"
-                    ? "bg-white text-blue-600 shadow-xs dark:bg-slate-900 dark:text-blue-400"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <FileCode2 className="h-3 w-3" />
-                Markdown
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
-            {viewMode === "structured" ? (
-              hasLiveExtraction || issues.length > 0 ? (
-                <div className="max-h-[500px] space-y-4 overflow-y-auto pr-1">
-                  {/* Dynamic Currency & Totals Summary */}
-                  {financialCards.length > 0 && (
-                    <div>
-                      <h4 className="mb-2 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                        Normalized Totals Summary
-                      </h4>
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {financialCards.map((fc) => (
-                          <div
-                            key={fc.label}
-                            className="rounded-xl border border-slate-200/80 bg-white/95 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/70"
-                          >
-                            <p className="text-[10px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                              {fc.label}
-                            </p>
-                            <p className="mt-0.5 font-mono text-xs font-bold text-slate-900 dark:text-white">
-                              {fc.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                      {normalizedSummary?.amount_in_words && (
-                        <p className="mt-1.5 rounded-lg border border-slate-200/80 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
-                          <span className="font-semibold">Amount in Words:</span>{" "}
-                          {normalizedSummary.amount_in_words}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Dynamic Structured Fields */}
-                  {structuredFields.length > 0 && (
-                    <div>
-                      <h4 className="mb-2 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                        Extracted Fields ({structuredFields.length})
-                      </h4>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {structuredFields.map((field, idx) => {
-                          const isMissing =
-                            field.value === null ||
-                            field.value.trim() === "";
-                          return (
-                            <button
-                              key={`${field.label}-${field.page}-${field.line_number}-${idx}`}
-                              type="button"
-                              onClick={() =>
-                                jumpToLine(field.page, field.line_number)
-                              }
-                              className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                                isMissing
-                                  ? "border-rose-300 bg-rose-50/75 hover:bg-rose-100/70 dark:border-rose-500/40 dark:bg-rose-950/25"
-                                  : "border-slate-200/80 bg-white/90 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800/60"
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                                  {field.label}
-                                </span>
-                                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                                  P{field.page}:L{field.line_number}
-                                </span>
-                              </div>
-                              <p
-                                className={`mt-0.5 break-words text-xs font-bold ${
-                                  isMissing
-                                    ? "text-rose-700 dark:text-rose-300"
-                                    : "text-slate-900 dark:text-white"
-                                }`}
-                              >
-                                {isMissing ? "Missing / Blank" : field.value}
-                              </p>
-                              {isMissing && field.missing_reason && (
-                                <p className="mt-0.5 text-[10px] text-rose-600 dark:text-rose-300">
-                                  {field.missing_reason}
-                                </p>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Merged Multi-Page Line Items Table */}
-                  {pdfLineItems.length > 0 && (
-                    <div>
-                      <h4 className="mb-2 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                        Merged Line Items ({pdfLineItems.length})
-                      </h4>
-                      <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-700">
-                        <table className="w-full text-left text-xs">
-                          <thead className="border-b border-slate-200 bg-slate-50/70 text-[10.5px] font-semibold text-slate-500 uppercase dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-400">
-                            <tr>
-                              <th className="px-3 py-2">Item</th>
-                              <th className="px-2 py-2 text-right">Qty</th>
-                              <th className="px-2 py-2 text-right">Unit</th>
-                              <th className="px-2 py-2 text-right">Amount</th>
-                              <th className="px-2 py-2 text-right">Ref</th>
-                              <th className="px-3 py-2 text-right">Conf.</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
-                            {pdfLineItems.map((item, idx) => (
-                              <tr
-                                key={`${item.item}-${idx}`}
-                                onClick={() =>
-                                  jumpToLine(item.page, item.line_number)
-                                }
-                                className="cursor-pointer hover:bg-blue-50/40 dark:hover:bg-slate-800/50"
-                              >
-                                <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
-                                  <span>{item.item}</span>
-                                  {item.merged_from_pages &&
-                                    item.merged_from_pages.length > 1 && (
-                                      <span className="ml-1.5 inline-flex rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-indigo-700">
-                                        p{item.merged_from_pages.join("-")}
-                                      </span>
-                                    )}
-                                </td>
-                                <td className="px-2 py-2 text-right text-slate-600 dark:text-slate-300">
-                                  {item.qty}
-                                </td>
-                                <td className="px-2 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
-                                  {item.unit_price !== undefined &&
-                                  item.unit_price !== null
-                                    ? formatAmount(item.unit_price, currency)
-                                    : "—"}
-                                </td>
-                                <td className="px-2 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
-                                  {formatAmount(item.amount, currency)}
-                                </td>
-                                <td className="px-2 py-2 text-right font-mono text-[10.5px] text-slate-500">
-                                  P{item.page}:L{item.line_number}
-                                </td>
-                                <td
-                                  className={`px-3 py-2 text-right font-mono font-semibold ${
-                                    item.confidence > 0 && item.confidence < 75
-                                      ? "text-amber-600 dark:text-amber-400"
-                                      : "text-emerald-600 dark:text-emerald-400"
-                                  }`}
-                                >
-                                  {item.confidence}%
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Week 2 Issues & Conflicts Pinpoint */}
-                  <div>
-                    <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-                      {issues.length > 0 ? (
-                        <>
-                          <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
-                          Issues &amp; Conflicts Pinpoint ({issues.length})
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                          Verification Checks Passed
-                        </>
-                      )}
-                    </h4>
-
-                    {issues.length === 0 ? (
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-300">
-                        All automated Week 2 checks passed — no blank required
-                        fields, math mismatches, duplicates, date conflicts, or
-                        unreadable lines detected.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {issues.map((issue, idx) => {
-                          const meta = getIssueMeta(issue.type);
-                          const resStatus = getIssueResolutionStatus(issue);
-                          const isAuto = resStatus === "Auto-Corrected";
-
-                          return (
-                            <div
-                              key={`${issue.type}-${issue.page}-${issue.line_number}-${idx}`}
-                              className={`rounded-xl border p-3 text-xs ${meta.cardClass}`}
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="inline-flex flex-wrap items-center gap-1.5 font-bold text-slate-900 dark:text-white">
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
-                                  >
-                                    {meta.label}
-                                  </span>
-                                  <span>{issue.field}</span>
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[9.5px] font-bold ${
-                                      isAuto
-                                        ? "border-emerald-300 bg-emerald-100 text-emerald-800"
-                                        : "border-amber-300 bg-amber-100 text-amber-800"
-                                    }`}
-                                  >
-                                    {resStatus}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      jumpToLine(issue.page, issue.line_number)
-                                    }
-                                    className="cursor-pointer rounded-md border border-slate-300 bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-600 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400"
-                                  >
-                                    P{issue.page}:L{issue.line_number}
-                                  </button>
-                                </div>
-                              </div>
-
-                              <p className="mt-1.5 leading-relaxed text-slate-700 dark:text-slate-200">
-                                {issue.message}
-                              </p>
-
-                              {issue.source_text && (
-                                <p className="mt-1.5 rounded-md bg-white/80 px-2.5 py-1 font-mono text-[10.5px] text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
-                                  {issue.source_text}
-                                </p>
-                              )}
-
-                              {(issue.expected !== null ||
-                                issue.found !== null) && (
-                                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px]">
-                                  <span>
-                                    <span className="text-slate-500">
-                                      Expected:
-                                    </span>{" "}
-                                    <strong className="font-mono text-emerald-700 dark:text-emerald-300">
-                                      {issue.expected ?? "—"}
-                                    </strong>
-                                  </span>
-                                  <span>
-                                    <span className="text-slate-500">
-                                      Found:
-                                    </span>{" "}
-                                    <strong className="font-mono text-rose-700 dark:text-rose-300">
-                                      {issue.found ?? "—"}
-                                    </strong>
-                                  </span>
-                                </div>
-                              )}
                             </div>
                           );
                         })}
                       </div>
                     )}
                   </div>
-                </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              className={`flex min-h-[200px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
+                isDragging
+                  ? "border-cyan-500 bg-cyan-50/60"
+                  : "border-slate-300 bg-slate-50/60 hover:border-cyan-400"
+              }`}
+            >
+              {analyzing ? (
+                <Loader2 className="h-7 w-7 animate-spin text-cyan-600" />
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-10 text-center dark:border-slate-700 dark:bg-slate-800/30">
-                  <FileText className="h-7 w-7 text-slate-400" />
-                  <p className="mt-2.5 text-xs font-bold text-slate-800 dark:text-slate-100">
-                    Ready for Live PDF Extraction
+                <FileText className="h-7 w-7 text-cyan-600" />
+              )}
+              <p className="mt-3 text-sm font-bold text-slate-900">
+                {analyzing
+                  ? "Extracting & verifying PDF..."
+                  : `Drop or select "${record.fileName}"`}
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* =================================================================== */}
+      {/* SECTION 2: AFTER — EXTRACTED & VERIFIED DATA                        */}
+      {/* =================================================================== */}
+      <section className="space-y-4">
+        <h2 className="text-xl font-bold tracking-tight text-emerald-600 md:text-2xl dark:text-emerald-400">
+          AFTER: EXTRACTED &amp; VERIFIED DATA
+        </h2>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* LEFT COLUMN: Basic Document Info + Line Items / JSON / Markdown */}
+          <div className="nebula-card-grid flex flex-col rounded-2xl border border-slate-200/90 p-6 dark:border-slate-700/80">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold tracking-wide text-slate-800 uppercase dark:text-slate-100">
+                Basic Document Info
+              </h3>
+              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setInfoViewMode("info")}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
+                    infoViewMode === "info"
+                      ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-900 dark:text-emerald-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  <Table2 className="h-3 w-3" />
+                  Fields
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInfoViewMode("json")}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
+                    infoViewMode === "json"
+                      ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-900 dark:text-emerald-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInfoViewMode("markdown")}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold ${
+                    infoViewMode === "markdown"
+                      ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-900 dark:text-emerald-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  <FileCode2 className="h-3 w-3" />
+                  MD
+                </button>
+              </div>
+            </div>
+
+            {infoViewMode === "info" ? (
+              <div className="space-y-5">
+                {/* Key Totals */}
+                {financialRows.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {financialRows.map((row) => (
+                      <div
+                        key={row.label}
+                        className={`rounded-xl border p-3.5 ${
+                          row.corrected
+                            ? "border-emerald-300 bg-emerald-50/80 dark:border-emerald-500/40 dark:bg-emerald-950/25"
+                            : "border-slate-200/90 bg-white/95 dark:border-slate-700 dark:bg-slate-800/70"
+                        }`}
+                      >
+                        <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                          {row.label}
+                        </p>
+                        <p
+                          className={`mt-1 font-mono text-sm font-extrabold ${
+                            row.corrected
+                              ? "text-emerald-700 dark:text-emerald-300"
+                              : "text-slate-900 dark:text-white"
+                          }`}
+                        >
+                          {row.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {normalizedSummary?.amount_in_words && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200">
+                    <span className="font-bold text-slate-500 uppercase">
+                      Amount in Words:{" "}
+                    </span>
+                    <span className="font-semibold">
+                      {normalizedSummary.amount_in_words}
+                    </span>
+                  </div>
+                )}
+
+                {/* Dynamic Structured Fields */}
+                {structuredFields.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {structuredFields.map((field, idx) => {
+                      const isMissing =
+                        field.value === null || field.value.trim() === "";
+                      return (
+                        <div
+                          key={`${field.label}-${field.page}-${field.line_number}-${idx}`}
+                          className={`rounded-xl border p-3.5 ${
+                            isMissing
+                              ? "border-rose-300 bg-rose-50/75 dark:border-rose-500/40 dark:bg-rose-950/25"
+                              : "border-slate-200/90 bg-white/95 dark:border-slate-700 dark:bg-slate-800/60"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              {field.label}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-400">
+                              P{field.page}:L{field.line_number}
+                            </span>
+                          </div>
+                          <p
+                            className={`mt-1 break-words text-sm font-bold ${
+                              isMissing
+                                ? "text-rose-700 dark:text-rose-300"
+                                : "text-slate-900 dark:text-white"
+                            }`}
+                          >
+                            {isMissing ? "[MISSING]" : field.value}
+                          </p>
+                          {isMissing && field.missing_reason && (
+                            <p className="mt-0.5 text-[10.5px] text-rose-600 dark:text-rose-300">
+                              {field.missing_reason}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center text-xs text-slate-500">
+                    No structured fields extracted.
                   </p>
-                  <p className="mt-1 max-w-sm text-[11.5px] leading-relaxed text-slate-500 dark:text-slate-400">
-                    Drop or select the PDF in the left panel to extract real
-                    line-by-line content and run Week 2 verification checks. No
-                    placeholder data is shown.
-                  </p>
-                </div>
-              )
+                )}
+
+                {/* Merged Line Items */}
+                {pdfLineItems.length > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200/90 dark:border-slate-700">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-bold text-slate-500 uppercase dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2.5">Item</th>
+                          <th className="px-2 py-2.5 text-right">Qty</th>
+                          <th className="px-2 py-2.5 text-right">Unit</th>
+                          <th className="px-2 py-2.5 text-right">Amount</th>
+                          <th className="px-3 py-2.5 text-right">Ref</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                        {pdfLineItems.map((it, idx) => (
+                          <tr
+                            key={`${it.item}-${idx}`}
+                            className="bg-white/90 dark:bg-slate-900/40"
+                          >
+                            <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
+                              {it.item}
+                              {it.merged_from_pages &&
+                                it.merged_from_pages.length > 1 && (
+                                  <span className="ml-1.5 rounded border border-indigo-200 bg-indigo-50 px-1 py-0.5 text-[9.5px] font-semibold text-indigo-700">
+                                    p{it.merged_from_pages.join("-")}
+                                  </span>
+                                )}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                              {it.qty}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                              {it.unit_price !== undefined &&
+                              it.unit_price !== null
+                                ? formatAmount(it.unit_price, currency)
+                                : "—"}
+                            </td>
+                            <td className="px-2 py-2 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                              {formatAmount(it.amount, currency)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-[10.5px] text-slate-500">
+                              P{it.page}:L{it.line_number}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             ) : (
-              <pre className="max-h-[480px] overflow-auto rounded-xl border border-slate-200/80 bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-slate-100 dark:border-slate-700">
-                {viewMode === "json" ? jsonPayload : markdownPayload}
+              <pre className="max-h-[460px] flex-1 overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-slate-100">
+                {infoViewMode === "json" ? jsonPayload : markdownPayload}
               </pre>
             )}
-
-            {/* Action Bar */}
-            <div className="focus-group-subtle mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/80 pt-3 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => void handleCopyJson()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    Copied JSON
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy JSON
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  triggerFileDownload(
-                    jsonPayload,
-                    `${record.fileName.replace(/\.[^.]+$/, "")}.json`,
-                    "application/json"
-                  )
-                }
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download JSON
-              </button>
-              <button
-                type="button"
-                disabled={
-                  pdfLineItems.length === 0 && structuredFields.length === 0
-                }
-                onClick={handleExportCsv}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </button>
-              <button
-                type="button"
-                disabled={!hasLiveExtraction && issues.length === 0}
-                onClick={() => exportCorrectedPdf(record)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-500/40"
-              >
-                <FileDown className="h-3.5 w-3.5" />
-                Download Corrected PDF
-              </button>
-            </div>
           </div>
-        </section>
-      </div>
+
+          {/* RIGHT COLUMN: Detected Issues & Corrections (Expandable Accordions) */}
+          <div className="nebula-card-grid flex flex-col rounded-2xl border border-slate-200/90 p-6 dark:border-slate-700/80">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold tracking-wide text-slate-800 uppercase dark:text-slate-100">
+                Detected Issues &amp; Corrections ({issues.length})
+              </h3>
+              {lockedIssueIdx !== null && (
+                <span className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-400">
+                  Pin locked
+                </span>
+              )}
+            </div>
+
+            {issues.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/70 p-8 text-center dark:border-emerald-500/30 dark:bg-emerald-950/20">
+                <ShieldCheck className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+                <p className="mt-2 text-sm font-bold text-emerald-800 dark:text-emerald-200">
+                  All checks passed
+                </p>
+                <p className="mt-1 font-mono text-xs text-emerald-700 dark:text-emerald-300">
+                  0 issues detected
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {issues.map((issue, idx) => {
+                  const severity = getIssueSeverity(issue.type);
+                  const styles = getSeverityStyles(severity);
+                  const resStatus = getIssueResolutionStatus(issue);
+                  const isAuto = resStatus === "Auto-Corrected";
+                  const isExpanded = expandedIssues.has(idx);
+                  const isActive = activeIssueIdx === idx;
+
+                  return (
+                    <div
+                      key={`${issue.type}-${issue.page}-${issue.line_number}-${idx}`}
+                      ref={(el) => {
+                        if (el) issueCardRefs.current.set(idx, el);
+                        else issueCardRefs.current.delete(idx);
+                      }}
+                      onMouseEnter={() => setHoveredIssueIdx(idx)}
+                      onMouseLeave={() => setHoveredIssueIdx(null)}
+                      className={`rounded-xl border transition-all ${styles.cardClass} ${
+                        isActive ? styles.activeCardRing : ""
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleIssueCard(idx)}
+                        aria-expanded={isExpanded}
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${styles.badgeClass}`}
+                            >
+                              {getIssueLabel(issue.type)}
+                            </span>
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                isAuto
+                                  ? "border-emerald-300 bg-emerald-100 text-emerald-800"
+                                  : "border-amber-300 bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {resStatus}
+                            </span>
+                            <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                              P{issue.page}:L{issue.line_number}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 truncate text-xs font-bold text-slate-900 dark:text-white">
+                            {issue.field}
+                          </p>
+                        </div>
+
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {isExpanded && (
+                        <div className="space-y-2.5 border-t border-slate-200/70 px-4 py-3.5 text-xs dark:border-slate-700/60">
+                          <p className="leading-relaxed text-slate-700 dark:text-slate-200">
+                            {issue.message}
+                          </p>
+
+                          {(issue.expected !== null || issue.found !== null) && (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <div className="rounded-lg border border-emerald-200/80 bg-white/85 px-3 py-2 dark:border-emerald-500/30 dark:bg-slate-900/70">
+                                <span className="block text-[10px] font-bold text-slate-400 uppercase">
+                                  Expected
+                                </span>
+                                <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                                  {issue.expected ?? "—"}
+                                </span>
+                              </div>
+                              <div className="rounded-lg border border-rose-200/80 bg-white/85 px-3 py-2 dark:border-rose-500/30 dark:bg-slate-900/70">
+                                <span className="block text-[10px] font-bold text-slate-400 uppercase">
+                                  Found
+                                </span>
+                                <span className="font-mono font-bold text-rose-700 dark:text-rose-300">
+                                  {issue.found ?? "—"}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          {issue.source_text && (
+                            <div className="rounded-lg bg-white/90 px-3 py-2 font-mono text-[11px] text-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
+                              <span className="mr-1.5 text-[10px] font-bold text-slate-400 uppercase">
+                                Source:
+                              </span>
+                              {issue.source_text}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Clean Action Bar Below 2-Column Grid */}
+        <div className="nebula-card-grid flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/90 px-6 py-4 sm:flex-row sm:items-center dark:border-slate-700/80">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyJson()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  Copied JSON
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy JSON
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                triggerFileDownload(
+                  jsonPayload,
+                  `${record.fileName.replace(/\.[^.]+$/, "")}.json`,
+                  "application/json"
+                )
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download JSON
+            </button>
+            <button
+              type="button"
+              disabled={
+                pdfLineItems.length === 0 && structuredFields.length === 0
+              }
+              onClick={handleExportCsv}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={!hasLiveExtraction && issues.length === 0}
+            onClick={() => exportCorrectedPdf(record)}
+            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <FileDown className="h-4 w-4" />
+            Download Corrected PDF
+          </button>
+        </div>
+      </section>
+
+      {/* =================================================================== */}
+      {/* SECTION 3: DYNAMIC 5-STAGE PIPELINE FLOWCHART                       */}
+      {/* =================================================================== */}
+      <PdfPipelineFlowchart record={record} />
     </div>
   );
 }

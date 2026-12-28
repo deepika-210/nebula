@@ -157,8 +157,13 @@ export function CompareWorkspace() {
   const trackBadge = getTrackBadge(record);
   const TrackIcon = trackBadge.icon;
 
+  const isPdfFailedRecord =
+    record.category === "Failed" &&
+    (record.contentType.toLowerCase().includes("pdf") ||
+      record.fileName.toLowerCase().endsWith(".pdf"));
+
   return (
-    <div className="mx-auto w-full max-w-6xl scroll-mt-[88px] space-y-6 px-4 pt-8 pb-12 sm:px-6 sm:pt-10 lg:px-8">
+    <div className="mx-auto w-full max-w-6xl scroll-mt-[88px] space-y-8 px-4 pt-8 pb-12 sm:px-6 sm:pt-10 lg:px-8">
       {/* Breadcrumb & Header */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div className="min-w-0">
@@ -192,13 +197,13 @@ export function CompareWorkspace() {
       {/* Render strictly the matching view */}
       {record.category === "Images" && <CompareImageTab record={record} />}
       {record.category === "Audio" && <CompareAudioTab record={record} />}
-      {record.category === "Documents" && (
+      {(record.category === "Documents" || isPdfFailedRecord) && (
         <ComparePdfTab
           record={record}
           onRecordUpdated={(updated) => setRecord(updated)}
         />
       )}
-      {record.category === "Failed" && (
+      {record.category === "Failed" && !isPdfFailedRecord && (
         <section className="nebula-card-grid rounded-2xl border border-rose-200 bg-rose-50/70 p-6 dark:border-rose-500/30 dark:bg-rose-950/20">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
