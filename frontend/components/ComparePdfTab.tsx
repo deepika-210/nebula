@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileDown,
   FileText,
   FileUp,
   Loader2,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import type { DbRecord } from "@/lib/recordTypes";
 import { triggerFileDownload } from "@/lib/compareData";
+import { exportCorrectedPdf } from "@/lib/exportCorrectedPdf";
 import type {
   PdfIssueType,
   PdfLineItem,
@@ -853,6 +855,15 @@ export function ComparePdfTab({
               >
                 <Download className="h-3.5 w-3.5" />
                 Export CSV
+              </button>
+              <button
+                type="button"
+                disabled={!hasLiveExtraction}
+                onClick={() => exportCorrectedPdf(record)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:border-emerald-500/40"
+              >
+                <FileDown className="h-3.5 w-3.5" />
+                Download Corrected PDF
               </button>
             </div>
           </div>

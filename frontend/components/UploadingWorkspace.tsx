@@ -644,7 +644,187 @@ export function UploadingWorkspace() {
         return;
       }
 
-      // Non-image, non-audio files (PDF / CSV): persist metadata & open /compare?id=...
+      // PDF files: auto-analyze via Gemini PDF API + Week 2 Verifier & save immediately to MongoDB
+      const isPdf =
+        lower.endsWith(".pdf") || file.type === "application/pdf";
+
+      if (isPdf) {
+        setJobs((prev) => [
+          {
+            id: jobId,
+            name: file.name,
+            sizeLabel,
+            pipelineLabel: "Gemini PDF + Week 2 Verifier",
+            progress: 25,
+            step: 0,
+            statusLabel: "Uploading PDF to Gemini...",
+          },
+          ...prev,
+        ]);
+
+        try {
+          const formData = new FormData();
+          formData.append("file", file);
+
+          updateJob(jobId, {
+            progress: 55,
+            step: 1,
+            statusLabel: "Extracting lines & running Week 2 verification...",
+          });
+
+          const pdfRes = await fetch("/api/analyze-pdf", {
+            method: "POST",
+            body: formData,
+          });
+
+          const pdfBody = (await pdfRes.json().catch(() => ({}))) as {
+            error?: string;
+            processingTime?: number;
+            model?: string;
+            analysis?: {
+              raw_text: string;
+              raw_lines: Array<{ page: number; line_number: number; text: string }>;
+              structured_fields: Array<{
+                label: string;
+                value: string | null;
+                line_number: number;
+                page: number;
+                confidence: number;
+                source_text?: string;
+              }>;
+              line_items: Array<{
+                item: string;
+                qty: number;
+                amount: number;
+                confidence: number;
+                line_number: number;
+                page: number;
+                source_text?: string;
+              }>;
+              merchant: string | null;
+              date: string | null;
+              billNo: string | null;
+              currency: string | null;
+              subtotal: number | null;
+              tax: number | null;
+              total: number | null;
+              summary: string;
+              accuracy: number;
+              page_count: number;
+              validation_status: "PASSED" | "FAILED";
+              issues: Array<{
+                type: string;
+                field: string;
+                expected: string | null;
+                found: string | null;
+                message: string;
+                page: number;
+                line_number: number;
+                source_text: string;
+              }>;
+            };
+          };
+
+          if (!pdfRes.ok || !pdfBody.analysis) {
+            throw new Error(
+              pdfBody.error || `PDF analysis failed (HTTP ${pdfRes.status}).`
+            );
+          }
+
+          const a = pdfBody.analysis;
+          const noContent =
+            a.raw_lines.length === 0 &&
+            a.structured_fields.length === 0 &&
+            a.line_items.length === 0;
+
+          updateJob(jobId, {
+            progress: 88,
+            step: 2,
+            statusLabel: "Saving verified PDF extraction to MongoDB...",
+          });
+
+          const saved = await persistRecord({
+            fileName: file.name,
+            mimeType: file.type || "application/pdf",
+            fileSize: file.size,
+            sizeLabel,
+            category: "Documents",
+            contentType: "Document / PDF",
+            pipelineType: "Gemini PDF + Week 2 Verifier",
+            detectedType:
+              a.line_items.length > 0 || a.total !== null
+                ? "invoice"
+                : "document",
+            isDocumentOrReceipt: !noContent,
+            merchant: a.merchant,
+            date: a.date,
+            billNo: a.billNo,
+            currency: a.currency,
+            lineItems: a.line_items.map((it) => ({
+              item: it.item,
+              qty: it.qty,
+              price: it.amount,
+              confidence: it.confidence,
+            })),
+            subtotal: a.subtotal,
+            tax: a.tax,
+            total: a.total,
+            detectedIssues: a.issues.map(
+              (i) => `P${i.page}:L${i.line_number} [${i.type}] ${i.message}`
+            ),
+            summary: a.summary,
+            qualityNotes: `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
+            accuracy: a.accuracy,
+            processingTime: pdfBody.processingTime ?? 0,
+            status: "Completed",
+            availability:
+              a.validation_status === "PASSED"
+                ? `PASSED (${a.accuracy}% conf)`
+                : `FAILED (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"})`,
+            extractedJson: {
+              source: sourceLabel ?? "Local Upload",
+              model: pdfBody.model ?? "gemini-3.5-flash-lite",
+              status: noContent ? "unreadable" : "verified",
+              page_count: a.page_count,
+              raw_text: a.raw_text,
+              raw_lines: a.raw_lines,
+              structured_fields: a.structured_fields,
+              line_items: a.line_items,
+              validation_status: a.validation_status,
+              issues: a.issues,
+              merchant: a.merchant,
+              date: a.date,
+              billNo: a.billNo,
+              currency: a.currency,
+              subtotal: a.subtotal,
+              tax: a.tax,
+              total: a.total,
+              summary: a.summary,
+              accuracy: a.accuracy,
+            },
+          });
+
+          removeJob(jobId);
+          if (saved) {
+            pushToast(
+              "success",
+              `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
+            );
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+        } catch (err) {
+          removeJob(jobId);
+          pushToast(
+            "error",
+            err instanceof Error
+              ? err.message
+              : "PDF analysis failed. Please try again."
+          );
+        }
+        return;
+      }
+
+      // CSV / other non-image, non-audio, non-PDF files: persist metadata & open /compare?id=...
       const isCsv = lower.endsWith(".csv") || lower.endsWith(".tsv");
       const ext = file.name.split(".").pop()?.toUpperCase() || "FILE";
       const detectedType = isCsv ? "csv" : "document";
