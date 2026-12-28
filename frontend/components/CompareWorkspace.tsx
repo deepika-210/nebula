@@ -193,7 +193,10 @@ export function CompareWorkspace() {
       {record.category === "Images" && <CompareImageTab record={record} />}
       {record.category === "Audio" && <CompareAudioTab record={record} />}
       {record.category === "Documents" && (
-        <ComparePdfTab record={record} />
+        <ComparePdfTab
+          record={record}
+          onRecordUpdated={(updated) => setRecord(updated)}
+        />
       )}
       {record.category === "Failed" && (
         <section className="nebula-card-grid rounded-2xl border border-rose-200 bg-rose-50/70 p-6 dark:border-rose-500/30 dark:bg-rose-950/20">
@@ -221,25 +224,29 @@ export function CompareWorkspace() {
             <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
               {record.summary}
             </p>
-            {record.detectedIssues.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {record.detectedIssues.map((issue) => (
-                  <span
-                    key={issue}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
-                  >
-                    <AlertTriangle className="h-3 w-3 shrink-0" />
-                    {issue}
-                  </span>
-                ))}
-              </div>
-            )}
-            {record.detectedIssues.length === 0 && (
-              <p className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                No anomalies or quality issues detected.
-              </p>
-            )}
+            {(() => {
+              const visibleIssues = record.detectedIssues.filter(
+                (i) => !/python audio\/pdf pipeline pending/i.test(i)
+              );
+              return visibleIssues.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleIssues.map((issue) => (
+                    <span
+                      key={issue}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                    >
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      {issue}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  No anomalies or quality issues detected.
+                </p>
+              );
+            })()}
           </div>
 
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center lg:flex-col lg:items-end">

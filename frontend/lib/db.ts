@@ -216,10 +216,29 @@ export async function getRecordById(id: string): Promise<DbRecord | null> {
 
 export async function updateRecordById(
   id: string,
-  patch: {
-    enhancedImageUrl?: string | null;
-    enhancedBy?: DbRecord["enhancedBy"];
-  }
+  patch: Partial<{
+    enhancedImageUrl: string | null;
+    enhancedBy: DbRecord["enhancedBy"];
+    detectedType: DetectedType;
+    isDocumentOrReceipt: boolean;
+    merchant: string | null;
+    date: string | null;
+    billNo: string | null;
+    currency: string | null;
+    lineItems: AnalyzedLineItem[];
+    subtotal: number | null;
+    tax: number | null;
+    total: number | null;
+    detectedIssues: string[];
+    summary: string;
+    qualityNotes: string | null;
+    accuracy: number | null;
+    processingTime: number;
+    status: "Completed" | "Failed";
+    availability: string;
+    pipelineType: string;
+    extractedJson: Record<string, unknown>;
+  }>
 ): Promise<DbRecord | null> {
   await connectToDatabase();
 
@@ -230,8 +249,33 @@ export async function updateRecordById(
       updateFields.enhancedImageUrl = safeUrl;
     }
   }
-  if (patch.enhancedBy !== undefined) {
-    updateFields.enhancedBy = patch.enhancedBy;
+  const passthroughKeys = [
+    "enhancedBy",
+    "detectedType",
+    "isDocumentOrReceipt",
+    "merchant",
+    "date",
+    "billNo",
+    "currency",
+    "lineItems",
+    "subtotal",
+    "tax",
+    "total",
+    "detectedIssues",
+    "summary",
+    "qualityNotes",
+    "accuracy",
+    "processingTime",
+    "status",
+    "availability",
+    "pipelineType",
+    "extractedJson",
+  ] as const;
+
+  for (const key of passthroughKeys) {
+    if (patch[key] !== undefined) {
+      updateFields[key] = patch[key];
+    }
   }
 
   const updated = await RecordModel.findOneAndUpdate(
