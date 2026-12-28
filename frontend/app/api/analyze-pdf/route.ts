@@ -16,6 +16,9 @@ import {
   type PdfStructuredField,
   type PdfVerificationIssue,
 } from "@/lib/verification/pdfVerifier";
+import { validateDocument } from "@/lib/verification/validator";
+import { detectConflicts } from "@/lib/verification/conflictDetector";
+import { computeConfidence } from "@/lib/verification/confidence";
 
 const PDF_MODEL = "gemini-3.5-flash-lite";
 
@@ -663,6 +666,125 @@ export async function POST(request: Request) {
     });
 
     const processingTime = Number(((Date.now() - startedAt) / 1000).toFixed(2));
+
+    // --- Independent Week 2 Validation, Conflict Detection & Confidence ---
+    const fieldsMap: Record<string, string | number | null> = {};
+    const fieldLocations: Record<
+      string,
+      { page?: number; line_number?: number; source_text?: string }
+    > = {};
+    const missingReasons: Record<string, string> = {};
+
+    for (const f of analysis.structured_fields) {
+      if (!(f.label in fieldsMap)) {
+        fieldsMap[f.label] = f.value;
+        fieldLocations[f.label] = {
+          page: f.page,
+          line_number: f.line_number,
+          source_text: f.source_text,
+        };
+        if (f.missing_reason) missingReasons[f.label] = f.missing_reason;
+      }
+    }
+
+    const issueDateField = analysis.structured_fields.find((f) =>
+      /^(issue\s*date|invoice\s*date|receipt\s*date|bill\s*date|date\s*issued|date)$/i.test(
+        f.label.trim()
+      )
+    );
+    const dueDateField = analysis.structured_fields.find((f) =>
+      /^(due\s*date|payment\s*due|last\s*date|expiry\s*date|valid\s*until|deadline)$/i.test(
+        f.label.trim()
+      )
+    );
+
+    const validationResult = validateDocument({
+      fields: fieldsMap,
+      missingReasons,
+      fieldLocations,
+      lineItems: analysis.line_items.map((it) => ({
+        item: it.item,
+        qty: it.qty,
+        unit_price: it.unit_price,
+        amount: it.amount,
+        page: it.page,
+        line_number: it.line_number,
+        source_text: it.source_text,
+      })),
+      subtotal: analysis.normalized_summary.subtotal,
+      tax: analysis.normalized_summary.tax,
+      discount: analysis.normalized_summary.discount,
+      total: analysis.normalized_summary.grand_total,
+      amountPaid: analysis.normalized_summary.amount_paid,
+      change: analysis.normalized_summary.change_or_balance,
+      issueDate: issueDateField?.value ?? null,
+      dueDate: dueDateField?.value ?? null,
+      isDocument: !noContent,
+    });
+
+    const conflicts = detectConflicts({
+      repeatedEntries: analysis.structured_fields.map((f) => ({
+        label: f.label,
+        value: f.value,
+        page: f.page,
+        line_number: f.line_number,
+        source_text: f.source_text,
+      })),
+      amountInWords:
+        analysis.normalized_summary.amount_in_words &&
+        analysis.normalized_summary.amount_in_words_numeric !== null &&
+        analysis.normalized_summary.grand_total !== null
+          ? {
+              text: analysis.normalized_summary.amount_in_words,
+              numeric: analysis.normalized_summary.amount_in_words_numeric,
+              printedTotal: analysis.normalized_summary.grand_total,
+              page: analysis.page_count,
+              source_text: analysis.normalized_summary.amount_in_words,
+            }
+          : null,
+    });
+
+    const unreadableCount = analysis.issues.filter(
+      (i) => i.type === "unreadable_line"
+    ).length;
+    const lowConfCount = analysis.issues.filter(
+      (i) => i.type === "low_confidence"
+    ).length;
+
+    const confidence = computeConfidence({
+      modelConfidenceRaw: analysis.accuracy,
+      fields: validationResult.sanitized_fields,
+      unreadableCount,
+      lowConfidenceCount: lowConfCount,
+      totalUnits: Math.max(1, analysis.raw_lines.length),
+      issueTexts: analysis.issues.map((i) => i.message),
+      conflictCount: conflicts.length,
+      isEmpty: noContent,
+    });
+
+    // Combine independent rule engine status with full line-level PDF checks
+    const combinedValidation = {
+      status:
+        analysis.validation_status === "FAILED" ||
+        validationResult.status === "FAILED"
+          ? ("FAILED" as const)
+          : ("PASSED" as const),
+      failed_rules: validationResult.failed_rules,
+      missing_fields: validationResult.missing_fields,
+    };
+
+    const evidence = {
+      page_count: analysis.page_count,
+      by_field: fieldLocations,
+      sources: [
+        {
+          label: "Gemini PDF Multimodal Extraction",
+          model: modelUsed,
+          page_count: analysis.page_count,
+        },
+      ],
+    };
+
     const extractedJson: Record<string, unknown> = {
       source: "Live Gemini PDF Extraction",
       model: modelUsed,
@@ -678,7 +800,12 @@ export async function POST(request: Request) {
       raw_lines: analysis.raw_lines,
       structured_fields: analysis.structured_fields,
       line_items: analysis.line_items,
-      validation_status: analysis.validation_status,
+      validation_status: combinedValidation.status,
+      fields: validationResult.sanitized_fields,
+      confidence,
+      validation: combinedValidation,
+      conflicts,
+      evidence,
       issues: analysis.issues,
       merchant: analysis.merchant,
       date: analysis.date,
@@ -737,6 +864,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       analysis,
+      fields: validationResult.sanitized_fields,
+      confidence,
+      validation: combinedValidation,
+      conflicts,
+      evidence,
       processingTime,
       model: modelUsed,
       record: updatedRecord,

@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import type { AudioEntities, AudioSegment } from "@/lib/recordTypes";
 import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
+import { validateDocument } from "@/lib/verification/validator";
+import { detectConflicts } from "@/lib/verification/conflictDetector";
+import { computeConfidence } from "@/lib/verification/confidence";
 
 const AUDIO_MODEL = "gemini-3.5-flash-lite";
 
@@ -300,6 +303,58 @@ STRICT RULES:
 
     const processingTime = Number(((Date.now() - startedAt) / 1000).toFixed(2));
 
+    // --- Independent Week 2 Validation, Conflict Detection & Confidence ---
+    const audioFields: Record<string, string | number | null> = {
+      transcript: noSpeech ? null : transcript,
+      merchant: entities.merchant,
+      date: entities.date,
+      total: entities.total,
+      orderId: entities.orderId,
+      email: entities.email,
+      phone: entities.phone,
+      personName: entities.personName,
+    };
+
+    const validationResult = validateDocument({
+      fields: audioFields,
+      issueDate: entities.date,
+      isDocument: false,
+    });
+
+    const conflicts = detectConflicts({ snapshots: [] });
+
+    const lowConfSegs = segments.filter(
+      (s) => s.confidence > 0 && s.confidence < 75
+    ).length;
+
+    const confidence = computeConfidence({
+      modelConfidenceRaw: accuracy,
+      fields: validationResult.sanitized_fields,
+      lowConfidenceCount: lowConfSegs,
+      totalUnits: Math.max(1, segments.length),
+      issueTexts: detectedIssues,
+      conflictCount: conflicts.length,
+      isEmpty: noSpeech,
+    });
+
+    const validation = {
+      status: noSpeech ? ("FAILED" as const) : validationResult.status,
+      failed_rules: validationResult.failed_rules,
+      missing_fields: validationResult.missing_fields,
+    };
+
+    const evidence = {
+      sources: [
+        {
+          label: "Gemini Audio STT",
+          model: modelUsed,
+          file: fileName,
+        },
+      ],
+      segments_count: segments.length,
+      speakers_count: speakersCount,
+    };
+
     return NextResponse.json({
       analysis: {
         transcript,
@@ -315,6 +370,11 @@ STRICT RULES:
         detectedIssues,
         accuracy,
       },
+      fields: validationResult.sanitized_fields,
+      confidence,
+      validation,
+      conflicts,
+      evidence,
       processingTime,
       model: modelUsed,
     });

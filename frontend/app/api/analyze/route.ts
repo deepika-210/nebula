@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import type { AnalyzedLineItem, DetectedType } from "@/lib/recordTypes";
 import { restoreImageWithNanoBanana } from "@/lib/nanoBanana";
 import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
+import { validateDocument } from "@/lib/verification/validator";
+import { detectConflicts } from "@/lib/verification/conflictDetector";
+import { computeConfidence } from "@/lib/verification/confidence";
 
 interface AnalyzeRequestBody {
   imageDataUrl?: string;
@@ -413,12 +416,86 @@ export async function POST(request: Request) {
       ),
     };
 
+    // --- Independent Week 2 Validation, Conflict Detection & Confidence ---
+    const imageFields: Record<string, string | number | null> = {
+      merchant: result.merchant,
+      date: result.date,
+      billNo: result.billNo,
+      currency: result.currency,
+      subtotal: result.subtotal,
+      tax: result.tax,
+      total: result.total,
+    };
+    for (const sf of result.summary_fields) {
+      if (!(sf.label in imageFields)) imageFields[sf.label] = sf.value;
+    }
+
+    const validationResult = validateDocument({
+      fields: imageFields,
+      lineItems: result.lineItems.map((it) => ({
+        item: it.item,
+        qty: it.qty,
+        amount: it.price,
+      })),
+      subtotal: result.subtotal,
+      tax: result.tax,
+      total: result.total,
+      issueDate: result.date,
+      isDocument: result.isDocumentOrReceipt,
+    });
+
+    const conflicts = detectConflicts({
+      repeatedEntries: result.summary_fields.map((sf) => ({
+        label: sf.label,
+        value: sf.value,
+        page: 1,
+        source_text: `${sf.label}: ${sf.value}`,
+      })),
+    });
+
+    const lowConfCount = result.lineItems.filter(
+      (i) => i.confidence > 0 && i.confidence < 75
+    ).length;
+
+    const confidence = computeConfidence({
+      modelConfidenceRaw: result.accuracy,
+      fields: validationResult.sanitized_fields,
+      lowConfidenceCount: lowConfCount,
+      totalUnits: Math.max(1, result.lineItems.length),
+      issueTexts: [...result.detectedIssues, result.qualityNotes],
+      conflictCount: conflicts.length,
+      isEmpty: noReadableDocText,
+    });
+
+    const validation = {
+      status: validationResult.status,
+      failed_rules: validationResult.failed_rules,
+      missing_fields: validationResult.missing_fields,
+    };
+
+    const evidence = {
+      page_count: 1,
+      sources: [
+        {
+          label: "Gemini Vision OCR",
+          model: modelUsed,
+          file: fileName,
+        },
+      ],
+      quality_notes: result.qualityNotes,
+    };
+
     // Only apply Nano Banana white-scan restoration to actual documents/receipts
     const useAiEnhanced = isDoc && enhanceResult.restoredByAi && Boolean(enhanceResult.enhancedDataUrl);
     const processingTime = Number(((Date.now() - startedAt) / 1000).toFixed(2));
 
     return NextResponse.json({
       analysis: result,
+      fields: validationResult.sanitized_fields,
+      confidence,
+      validation,
+      conflicts,
+      evidence,
       processingTime,
       model: modelUsed,
       enhancedImageUrl: useAiEnhanced ? enhanceResult.enhancedDataUrl : null,
