@@ -5,9 +5,9 @@
 :root {
   --background: #ffffff;
   --foreground: #0f172a;
-  --muted: #475569;
-  --grid-line: #e5e7eb;
-  --grid-line-subtle: rgba(229, 231, 235, 0.55);
+  --muted: #334155;
+  --grid-line: rgba(203, 213, 225, 0.36);
+  --grid-line-subtle: rgba(226, 232, 240, 0.42);
   --surface: #ffffff;
   --surface-elevated: rgba(255, 255, 255, 0.94);
   --surface-tint: rgba(240, 246, 255, 0.72);
@@ -24,8 +24,8 @@
   --background: #090e1a;
   --foreground: #f1f5f9;
   --muted: #94a3b8;
-  --grid-line: rgba(51, 65, 85, 0.52);
-  --grid-line-subtle: rgba(51, 65, 85, 0.28);
+  --grid-line: rgba(71, 85, 105, 0.28);
+  --grid-line-subtle: rgba(51, 65, 85, 0.22);
   --surface: #0f172a;
   --surface-elevated: rgba(15, 23, 42, 0.92);
   --surface-tint: rgba(15, 28, 54, 0.68);
@@ -179,6 +179,12 @@ body {
 
 .modal-panel-in {
   animation: modalPanelPopIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Theme-tuned background video: crisp natural in Light Mode, inverted glowing navy in Dark Mode */
+.dark .bg-nexora-video {
+  filter: invert(0.92) hue-rotate(180deg) saturate(1.4) contrast(1.15);
+  opacity: 0.75;
 }
 
 @media (prefers-reduced-motion: reduce) {
