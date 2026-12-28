@@ -161,6 +161,7 @@ export function UploadingWorkspace() {
   const idCounterRef = useRef(1);
   const batchQueueRef = useRef<Array<{ file: File; sourceLabel?: string }>>([]);
   const isBatchRunningRef = useRef(false);
+  const oversizedSourceFileRef = useRef<File | null>(null);
 
   const [selectedProfile, setSelectedProfile] =
     useState<ExtractionProfileId>("auto");
@@ -364,6 +365,269 @@ export function UploadingWorkspace() {
     [persistRecord, pushToast]
   );
 
+  const analyzeAndPersistPdf = useCallback(
+    async (
+      file: File,
+      options?: {
+        sourceLabel?: string;
+        shouldRedirect?: boolean;
+        compressionInfo?: OversizedFileInfo;
+      }
+    ): Promise<boolean> => {
+      const shouldRedirect = options?.shouldRedirect !== false;
+      const sourceLabel = options?.sourceLabel;
+      const compressionInfo = options?.compressionInfo;
+      const jobId = nextId("job");
+      const sizeLabel = compressionInfo
+        ? `${compressionInfo.compressedSizeMB} MB`
+        : `${Math.max(0.1, formatBytesToMB(file.size))} MB`;
+      const effectiveFileSize = compressionInfo
+        ? Math.round(compressionInfo.compressedSizeMB * 1024 * 1024)
+        : file.size;
+      const compressedNote = compressionInfo
+        ? `Compressed from ${compressionInfo.sizeMB} MB → ${compressionInfo.compressedSizeMB} MB (-${compressionInfo.reductionPercent}%)`
+        : undefined;
+
+      setJobs((prev) => [
+        {
+          id: jobId,
+          name: file.name,
+          sizeLabel,
+          pipelineLabel: "Gemini PDF + Week 2 Verifier",
+          progress: 25,
+          step: 0,
+          statusLabel: compressionInfo
+            ? "Uploading compressed PDF to Gemini..."
+            : "Uploading PDF to Gemini...",
+        },
+        ...prev,
+      ]);
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        updateJob(jobId, {
+          progress: 55,
+          step: 1,
+          statusLabel: "Extracting lines & running Week 2 verification...",
+        });
+
+        const pdfRes = await fetch("/api/analyze-pdf", {
+          method: "POST",
+          body: formData,
+        });
+
+        const pdfBody = (await pdfRes.json().catch(() => ({}))) as {
+          error?: string;
+          processingTime?: number;
+          model?: string;
+          analysis?: {
+            raw_text: string;
+            raw_lines: Array<{ page: number; line_number: number; text: string }>;
+            structured_fields: Array<{
+              label: string;
+              value: string | null;
+              line_number: number;
+              page: number;
+              confidence: number;
+              source_text?: string;
+              missing_reason?: string | null;
+            }>;
+            line_items: Array<{
+              item: string;
+              qty: number;
+              unit_price?: number | null;
+              amount: number;
+              raw_amount?: string | null;
+              confidence: number;
+              line_number: number;
+              page: number;
+              merged_from_pages?: number[];
+              source_text?: string;
+            }>;
+            page_metadata?: Array<{
+              page: number;
+              type: string;
+              orientation?: "portrait" | "landscape";
+              notes?: string;
+            }>;
+            normalized_summary?: Record<string, unknown>;
+            doc_type?: string | null;
+            file_status?: string;
+            file_error?: string | null;
+            merchant: string | null;
+            date: string | null;
+            billNo: string | null;
+            currency: string | null;
+            subtotal: number | null;
+            tax: number | null;
+            total: number | null;
+            summary: string;
+            accuracy: number;
+            page_count: number;
+            validation_status: "PASSED" | "FAILED";
+            issues: Array<{
+              type: string;
+              field: string;
+              expected: string | null;
+              found: string | null;
+              message: string;
+              page: number;
+              line_number: number;
+              source_text: string;
+              resolution_status?: string;
+            }>;
+          };
+        };
+
+        // Persist structured file-guardrail failures returned by /api/analyze-pdf (e.g. encrypted/corrupted/fake .pdf)
+        if (!pdfBody.analysis) {
+          throw new Error(
+            pdfBody.error || `PDF analysis failed (HTTP ${pdfRes.status}).`
+          );
+        }
+
+        const a = pdfBody.analysis;
+        const isFileGuardrailFailure =
+          !pdfRes.ok || (a.file_status !== undefined && a.file_status !== "ok");
+        const noContent =
+          a.raw_lines.length === 0 &&
+          a.structured_fields.length === 0 &&
+          a.line_items.length === 0;
+
+        updateJob(jobId, {
+          progress: 88,
+          step: 2,
+          statusLabel: isFileGuardrailFailure
+            ? "Logging PDF guardrail error to MongoDB..."
+            : "Saving verified PDF extraction to MongoDB...",
+        });
+
+        const compressionMetadata = compressionInfo
+          ? {
+              original_file: compressionInfo.name,
+              original_size_mb: compressionInfo.sizeMB,
+              compressed_size_mb: compressionInfo.compressedSizeMB,
+              reduction_percent: compressionInfo.reductionPercent,
+            }
+          : {};
+
+        const saved = await persistRecord({
+          fileName: file.name,
+          mimeType: file.type || "application/pdf",
+          fileSize: effectiveFileSize,
+          sizeLabel,
+          category: isFileGuardrailFailure ? "Failed" : "Documents",
+          contentType: "Document / PDF",
+          pipelineType: isFileGuardrailFailure
+            ? "PDF File Guardrail"
+            : "Gemini PDF + Week 2 Verifier",
+          detectedType:
+            a.line_items.length > 0 || a.total !== null
+              ? "invoice"
+              : "document",
+          isDocumentOrReceipt: !noContent && !isFileGuardrailFailure,
+          merchant: a.merchant,
+          date: a.date,
+          billNo: a.billNo,
+          currency: a.currency,
+          lineItems: a.line_items.map((it) => ({
+            item: it.item,
+            qty: it.qty,
+            price: it.amount,
+            confidence: it.confidence,
+          })),
+          subtotal: a.subtotal,
+          tax: a.tax,
+          total: a.total,
+          detectedIssues: a.issues.map(
+            (i) => `P${i.page}:L${i.line_number} [${i.type}] ${i.message}`
+          ),
+          summary: a.summary,
+          compressedNote,
+          qualityNotes: isFileGuardrailFailure
+            ? `File validation failed: ${a.file_status ?? "error"}.`
+            : `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
+          accuracy: isFileGuardrailFailure ? 0 : a.accuracy,
+          processingTime: pdfBody.processingTime ?? 0,
+          status: isFileGuardrailFailure || noContent ? "Failed" : "Completed",
+          availability: isFileGuardrailFailure
+            ? `FAILED (${a.file_status ?? "file_error"})`
+            : a.validation_status === "PASSED"
+              ? `PASSED (${a.accuracy}% conf)`
+              : `FAILED (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"})`,
+          extractedJson: {
+            source: sourceLabel ?? "Local Upload",
+            model: pdfBody.model ?? "gemini-3.5-flash-lite",
+            status: isFileGuardrailFailure
+              ? "error"
+              : noContent
+                ? "unreadable"
+                : "verified",
+            errorMessage: isFileGuardrailFailure
+              ? (a.file_error ?? pdfBody.error ?? a.summary)
+              : undefined,
+            file_status: a.file_status ?? "ok",
+            file_error: a.file_error ?? null,
+            doc_type: a.doc_type ?? null,
+            page_count: a.page_count,
+            page_metadata: a.page_metadata ?? [],
+            normalized_summary: a.normalized_summary ?? undefined,
+            ...compressionMetadata,
+            raw_text: a.raw_text,
+            raw_lines: a.raw_lines,
+            structured_fields: a.structured_fields,
+            line_items: a.line_items,
+            validation_status: a.validation_status,
+            issues: a.issues,
+            merchant: a.merchant,
+            date: a.date,
+            billNo: a.billNo,
+            currency: a.currency,
+            subtotal: a.subtotal,
+            tax: a.tax,
+            total: a.total,
+            summary: a.summary,
+            accuracy: a.accuracy,
+          },
+        });
+
+        removeJob(jobId);
+        if (saved) {
+          if (isFileGuardrailFailure) {
+            pushToast(
+              "error",
+              `"${saved.fileName}" failed validation: ${a.file_error ?? a.summary}`
+            );
+          } else {
+            pushToast(
+              "success",
+              shouldRedirect
+                ? `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
+                : `Verified "${saved.fileName}" (${a.validation_status}).`
+            );
+          }
+          if (shouldRedirect) {
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+          return !isFileGuardrailFailure;
+        }
+        return false;
+      } catch (err) {
+        removeJob(jobId);
+        pushToast(
+          "error",
+          err instanceof Error
+            ? err.message
+            : "PDF analysis failed. Please try again."
+        );
+        return false;
+      }
+    },
+    [nextId, persistRecord, pushToast, removeJob, router, updateJob]
+  );
+
   const handleSelectedFile = useCallback(
     async (
       file: File,
@@ -387,6 +651,7 @@ export function UploadingWorkspace() {
 
       if (file.size > MAX_FILE_BYTES) {
         if (shouldRedirect) {
+          oversizedSourceFileRef.current = file;
           setOversizedFile(buildOversizedInfo(file));
           setCompressionOpen(true);
         } else {
@@ -692,229 +957,10 @@ export function UploadingWorkspace() {
         lower.endsWith(".pdf") || file.type === "application/pdf";
 
       if (isPdf) {
-        setJobs((prev) => [
-          {
-            id: jobId,
-            name: file.name,
-            sizeLabel,
-            pipelineLabel: "Gemini PDF + Week 2 Verifier",
-            progress: 25,
-            step: 0,
-            statusLabel: "Uploading PDF to Gemini...",
-          },
-          ...prev,
-        ]);
-
-        try {
-          const formData = new FormData();
-          formData.append("file", file);
-
-          updateJob(jobId, {
-            progress: 55,
-            step: 1,
-            statusLabel: "Extracting lines & running Week 2 verification...",
-          });
-
-          const pdfRes = await fetch("/api/analyze-pdf", {
-            method: "POST",
-            body: formData,
-          });
-
-          const pdfBody = (await pdfRes.json().catch(() => ({}))) as {
-            error?: string;
-            processingTime?: number;
-            model?: string;
-            analysis?: {
-              raw_text: string;
-              raw_lines: Array<{ page: number; line_number: number; text: string }>;
-              structured_fields: Array<{
-                label: string;
-                value: string | null;
-                line_number: number;
-                page: number;
-                confidence: number;
-                source_text?: string;
-                missing_reason?: string | null;
-              }>;
-              line_items: Array<{
-                item: string;
-                qty: number;
-                unit_price?: number | null;
-                amount: number;
-                raw_amount?: string | null;
-                confidence: number;
-                line_number: number;
-                page: number;
-                merged_from_pages?: number[];
-                source_text?: string;
-              }>;
-              page_metadata?: Array<{
-                page: number;
-                type: string;
-                orientation?: "portrait" | "landscape";
-                notes?: string;
-              }>;
-              normalized_summary?: Record<string, unknown>;
-              doc_type?: string | null;
-              file_status?: string;
-              file_error?: string | null;
-              merchant: string | null;
-              date: string | null;
-              billNo: string | null;
-              currency: string | null;
-              subtotal: number | null;
-              tax: number | null;
-              total: number | null;
-              summary: string;
-              accuracy: number;
-              page_count: number;
-              validation_status: "PASSED" | "FAILED";
-              issues: Array<{
-                type: string;
-                field: string;
-                expected: string | null;
-                found: string | null;
-                message: string;
-                page: number;
-                line_number: number;
-                source_text: string;
-                resolution_status?: string;
-              }>;
-            };
-          };
-
-          // Persist structured file-guardrail failures returned by /api/analyze-pdf (e.g. encrypted/corrupted/fake .pdf)
-          if (!pdfBody.analysis) {
-            throw new Error(
-              pdfBody.error || `PDF analysis failed (HTTP ${pdfRes.status}).`
-            );
-          }
-
-          const a = pdfBody.analysis;
-          const isFileGuardrailFailure =
-            !pdfRes.ok || (a.file_status !== undefined && a.file_status !== "ok");
-          const noContent =
-            a.raw_lines.length === 0 &&
-            a.structured_fields.length === 0 &&
-            a.line_items.length === 0;
-
-          updateJob(jobId, {
-            progress: 88,
-            step: 2,
-            statusLabel: isFileGuardrailFailure
-              ? "Logging PDF guardrail error to MongoDB..."
-              : "Saving verified PDF extraction to MongoDB...",
-          });
-
-          const saved = await persistRecord({
-            fileName: file.name,
-            mimeType: file.type || "application/pdf",
-            fileSize: file.size,
-            sizeLabel,
-            category: isFileGuardrailFailure ? "Failed" : "Documents",
-            contentType: "Document / PDF",
-            pipelineType: isFileGuardrailFailure
-              ? "PDF File Guardrail"
-              : "Gemini PDF + Week 2 Verifier",
-            detectedType:
-              a.line_items.length > 0 || a.total !== null
-                ? "invoice"
-                : "document",
-            isDocumentOrReceipt: !noContent && !isFileGuardrailFailure,
-            merchant: a.merchant,
-            date: a.date,
-            billNo: a.billNo,
-            currency: a.currency,
-            lineItems: a.line_items.map((it) => ({
-              item: it.item,
-              qty: it.qty,
-              price: it.amount,
-              confidence: it.confidence,
-            })),
-            subtotal: a.subtotal,
-            tax: a.tax,
-            total: a.total,
-            detectedIssues: a.issues.map(
-              (i) => `P${i.page}:L${i.line_number} [${i.type}] ${i.message}`
-            ),
-            summary: a.summary,
-            qualityNotes: isFileGuardrailFailure
-              ? `File validation failed: ${a.file_status ?? "error"}.`
-              : `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
-            accuracy: isFileGuardrailFailure ? 0 : a.accuracy,
-            processingTime: pdfBody.processingTime ?? 0,
-            status: isFileGuardrailFailure || noContent ? "Failed" : "Completed",
-            availability: isFileGuardrailFailure
-              ? `FAILED (${a.file_status ?? "file_error"})`
-              : a.validation_status === "PASSED"
-                ? `PASSED (${a.accuracy}% conf)`
-                : `FAILED (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"})`,
-            extractedJson: {
-              source: sourceLabel ?? "Local Upload",
-              model: pdfBody.model ?? "gemini-3.5-flash-lite",
-              status: isFileGuardrailFailure
-                ? "error"
-                : noContent
-                  ? "unreadable"
-                  : "verified",
-              errorMessage: isFileGuardrailFailure
-                ? (a.file_error ?? pdfBody.error ?? a.summary)
-                : undefined,
-              file_status: a.file_status ?? "ok",
-              file_error: a.file_error ?? null,
-              doc_type: a.doc_type ?? null,
-              page_count: a.page_count,
-              page_metadata: a.page_metadata ?? [],
-              normalized_summary: a.normalized_summary ?? undefined,
-              raw_text: a.raw_text,
-              raw_lines: a.raw_lines,
-              structured_fields: a.structured_fields,
-              line_items: a.line_items,
-              validation_status: a.validation_status,
-              issues: a.issues,
-              merchant: a.merchant,
-              date: a.date,
-              billNo: a.billNo,
-              currency: a.currency,
-              subtotal: a.subtotal,
-              tax: a.tax,
-              total: a.total,
-              summary: a.summary,
-              accuracy: a.accuracy,
-            },
-          });
-
-          removeJob(jobId);
-          if (saved) {
-            if (isFileGuardrailFailure) {
-              pushToast(
-                "error",
-                `"${saved.fileName}" failed validation: ${a.file_error ?? a.summary}`
-              );
-            } else {
-              pushToast(
-                "success",
-                shouldRedirect
-                  ? `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
-                  : `Verified "${saved.fileName}" (${a.validation_status}).`
-              );
-            }
-            if (shouldRedirect) {
-              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
-            }
-            return !isFileGuardrailFailure;
-          }
-          return false;
-        } catch (err) {
-          removeJob(jobId);
-          pushToast(
-            "error",
-            err instanceof Error
-              ? err.message
-              : "PDF analysis failed. Please try again."
-          );
-          return false;
-        }
+        return analyzeAndPersistPdf(file, {
+          sourceLabel,
+          shouldRedirect,
+        });
       }
 
       // CSV / other non-image, non-audio, non-PDF files: persist metadata & open /compare?id=...
@@ -985,6 +1031,7 @@ export function UploadingWorkspace() {
       }
     },
     [
+      analyzeAndPersistPdf,
       nextId,
       persistRecord,
       pushToast,
@@ -1347,6 +1394,28 @@ export function UploadingWorkspace() {
 
   const handleUploadCompressed = async (info: OversizedFileInfo) => {
     setCompressionOpen(false);
+    const sourceFile = oversizedSourceFileRef.current;
+    oversizedSourceFileRef.current = null;
+
+    const isPdf =
+      sourceFile !== null &&
+      (info.compressedName.toLowerCase().endsWith(".pdf") ||
+        sourceFile.type === "application/pdf");
+
+    // Auto-analyze real compressed PDFs via /api/analyze-pdf while preserving compression metadata
+    if (isPdf && sourceFile) {
+      const compressedPdfFile = new File([sourceFile], info.compressedName, {
+        type: "application/pdf",
+      });
+      await analyzeAndPersistPdf(compressedPdfFile, {
+        sourceLabel: "Compressed Upload (>25MB)",
+        shouldRedirect: true,
+        compressionInfo: info,
+      });
+      return;
+    }
+
+    // Demo preset fallback (no real PDF bytes attached) — never fabricate extracted content
     try {
       const saved = await persistRecord({
         fileName: info.compressedName,
@@ -1358,8 +1427,8 @@ export function UploadingWorkspace() {
         pipelineType: "Document Parser + OCR",
         detectedType: "document",
         isDocumentOrReceipt: false,
-        summary: `Compressed metadata recorded (${info.sizeMB} MB → ${info.compressedSizeMB} MB, -${info.reductionPercent}%). No document text extraction was performed.`,
-        compressedNote: `Compressed from ${info.sizeMB} MB`,
+        summary: `Compressed metadata recorded (${info.sizeMB} MB → ${info.compressedSizeMB} MB, -${info.reductionPercent}%). No PDF file bytes were attached for extraction.`,
+        compressedNote: `Compressed from ${info.sizeMB} MB → ${info.compressedSizeMB} MB (-${info.reductionPercent}%)`,
         accuracy: null,
         processingTime: 0,
         status: "Completed",
@@ -1375,7 +1444,7 @@ export function UploadingWorkspace() {
           confidence: 0,
           rawText: "",
           errorMessage:
-            "No readable text was extracted because this entry only recorded oversize compression metadata.",
+            "No PDF file bytes were attached (demo >25MB preview). Upload an actual PDF to run live /api/analyze-pdf extraction.",
         },
       });
       if (saved) {
@@ -1916,6 +1985,7 @@ export function UploadingWorkspace() {
                       type="button"
                       role="menuitem"
                       onClick={() => {
+                        oversizedSourceFileRef.current = null;
                         setOversizedFile(DEFAULT_OVERSIZED_DEMO);
                         setCompressionOpen(true);
                         setPresetsOpen(false);
@@ -2344,8 +2414,12 @@ export function UploadingWorkspace() {
         key={compressionOpen ? oversizedFile?.name ?? "open" : "closed"}
         open={compressionOpen}
         fileInfo={oversizedFile}
-        onClose={() => setCompressionOpen(false)}
+        onClose={() => {
+          oversizedSourceFileRef.current = null;
+          setCompressionOpen(false);
+        }}
         onReplaceFile={() => {
+          oversizedSourceFileRef.current = null;
           setCompressionOpen(false);
           fileInputRef.current?.click();
         }}
