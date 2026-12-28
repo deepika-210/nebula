@@ -19,19 +19,19 @@ import type { DbRecord, WorkspaceKpis } from "@/lib/recordTypes";
 
 const TEAM_MEMBERS = [
   {
-    name: "Samar Varshney",
-    initials: "SV",
-    role: "Project Lead & Full-Stack Architecture",
-    bio: "Led the NEXORA architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and MongoDB Atlas persistence.",
+    name: "Priya",
+    initials: "PR",
+    role: "Audio DSP & Speech-to-Text Lead",
+    bio: "Architected the live audio ingestion pipeline, dynamic Web Audio API waveform decoding, verbatim transcription, and entity extraction.",
     skills: [
-      "Next.js",
-      "TypeScript",
-      "Gemini API",
-      "OpenCV.js",
-      "Local Persistence",
+      "Audio DSP",
+      "Web Audio API",
+      "Speech-to-Text",
+      "Diarization",
+      "Entity Extraction",
     ],
     avatarClass:
-      "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300",
+      "border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300",
   },
   {
     name: "Deepika",
@@ -49,25 +49,26 @@ const TEAM_MEMBERS = [
       "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300",
   },
   {
-    name: "Priya",
-    initials: "PR",
-    role: "Audio DSP & Speech-to-Text Lead",
-    bio: "Architected the live audio ingestion pipeline, dynamic Web Audio API waveform decoding, verbatim transcription, and entity extraction.",
+    name: "Samar Varshney",
+    initials: "SV",
+    role: "Project Lead & Full-Stack Architecture",
+    bio: "Led the NEXORA architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and MongoDB Atlas persistence.",
     skills: [
-      "Audio DSP",
-      "Web Audio API",
-      "Speech-to-Text",
-      "Diarization",
-      "Entity Extraction",
+      "Next.js",
+      "TypeScript",
+      "Gemini API",
+      "OpenCV.js",
+      "Local Persistence",
     ],
     avatarClass:
-      "border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300",
+      "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300",
   },
 ];
 
 const BENCHMARK_DATASETS = [
   {
     title: "Naver Clova CORD-v2",
+    href: "https://github.com/clovaai/cord",
     description:
       "1,000+ annotated physical receipt images for validating OCR readability, binarization, and deskew quality.",
     icon: FileText,
@@ -76,6 +77,7 @@ const BENCHMARK_DATASETS = [
   },
   {
     title: "CHiME-1 & Custom Speech Datasets",
+    href: "https://www.chimechallenge.org/",
     description:
       "450+ clean and noisy audio recordings for benchmarking speech clarity, speaker diarization, and transcription.",
     icon: AudioLines,
@@ -291,9 +293,12 @@ export function AboutWorkspace() {
             {BENCHMARK_DATASETS.map((ds) => {
               const Icon = ds.icon;
               return (
-                <div
+                <a
                   key={ds.title}
-                  className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-white/90 p-4 dark:border-slate-700 dark:bg-slate-800/60"
+                  href={ds.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200/80 bg-white/90 p-4 transition-all hover:border-blue-300 hover:bg-blue-50/40 hover:shadow-sm dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-blue-500/50 dark:hover:bg-slate-800"
                 >
                   <div
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${ds.iconWrap}`}
@@ -301,15 +306,15 @@ export function AboutWorkspace() {
                     <Icon className="h-4 w-4" />
                   </div>
                   <div>
-                    <p className="inline-flex items-center gap-1 text-xs font-bold text-slate-900 sm:text-sm dark:text-white">
+                    <p className="inline-flex items-center gap-1 text-xs font-bold text-slate-900 transition-colors group-hover:text-blue-700 sm:text-sm dark:text-white dark:group-hover:text-blue-400">
                       {ds.title}
-                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-blue-600 dark:group-hover:text-blue-400" />
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       {ds.description}
                     </p>
                   </div>
-                </div>
+                </a>
               );
             })}
           </div>
