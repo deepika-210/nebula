@@ -38,7 +38,7 @@ interface PdfJsDocument {
 
 interface PdfJsLib {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (src: string | { url: string }) => {
+  getDocument: (src: string | { url: string } | { data: Uint8Array }) => {
     promise: Promise<PdfJsDocument>;
   };
 }
@@ -166,25 +166,36 @@ export function isScannedOrBlurryPdf(record: DbRecord): boolean {
 }
 
 /**
- * Renders a real PDF page via browser-side PDF.js onto a high-res canvas and
- * runs the existing OpenCV.js / HTML5 canvas non-destructive enhancement pipeline.
+ * Renders a PDF page (from a File or URL) to a compressed JPEG/PNG data URL
+ * suitable for persisting in MongoDB alongside the extracted record.
  */
-export async function renderAndEnhancePdfPage(
-  pdfUrl: string,
-  pageNumber = 1
-): Promise<EnhancedPdfPageResult> {
+export async function renderPdfPageToImage(
+  fileOrUrl: File | string,
+  pageNumber = 1,
+  options?: { maxEdge?: number; quality?: number; mimeType?: "image/jpeg" | "image/png" }
+): Promise<{ dataUrl: string; pageCount: number; pageNumber: number }> {
   const pdfjs = await loadPdfJs();
-  const doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
+  const docSource =
+    typeof fileOrUrl === "string"
+      ? { url: fileOrUrl }
+      : { data: new Uint8Array(await fileOrUrl.arrayBuffer()) };
+
+  const doc = await pdfjs.getDocument(docSource).promise;
   const pageCount = Math.max(1, doc.numPages);
   const safePage = Math.max(1, Math.min(pageNumber, pageCount));
   const page = await doc.getPage(safePage);
 
-  // Scale cleanly while capping longest dimension so canvas stays fast on mobile/desktop
+  const maxDim = options?.maxEdge ?? 1280;
+  const mimeType = options?.mimeType ?? "image/jpeg";
+  const quality = options?.quality ?? 0.82;
+
   const baseViewport = page.getViewport({ scale: 1 });
-  const maxDim = 1600;
   const targetScale = Math.min(
     2.2,
-    Math.max(1.2, maxDim / Math.max(baseViewport.width || 1, baseViewport.height || 1))
+    Math.max(
+      1.0,
+      maxDim / Math.max(baseViewport.width || 1, baseViewport.height || 1)
+    )
   );
   const viewport = page.getViewport({ scale: targetScale });
 
@@ -200,8 +211,26 @@ export async function renderAndEnhancePdfPage(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   await page.render({ canvasContext: ctx, viewport }).promise;
-  const originalDataUrl = canvas.toDataURL("image/png");
+  const dataUrl =
+    mimeType === "image/png"
+      ? canvas.toDataURL("image/png")
+      : canvas.toDataURL("image/jpeg", quality);
 
+  await doc.destroy?.();
+
+  return { dataUrl, pageCount, pageNumber: safePage };
+}
+
+/**
+ * Enhances an already-rendered PDF page image using the existing OpenCV.js /
+ * HTML5 canvas restoration pipeline.
+ */
+export async function enhancePdfPageImage(originalDataUrl: string): Promise<{
+  enhancedDataUrl: string;
+  method: "opencv_scan" | "canvas";
+  cornersFound: boolean;
+  appliedSteps: string[];
+}> {
   let enhancedDataUrl: string;
   let method: "opencv_scan" | "canvas" = "canvas";
   let cornersFound = false;
@@ -224,15 +253,30 @@ export async function renderAndEnhancePdfPage(
   if (cornersFound) appliedSteps.push("Deskewed");
   appliedSteps.push("Contrast Enhanced", "Noise Reduced", "Sharpened");
 
-  await doc.destroy?.();
+  return { enhancedDataUrl, method, cornersFound, appliedSteps };
+}
+
+/**
+ * Renders a real PDF page via browser-side PDF.js onto a high-res canvas and
+ * runs the existing OpenCV.js / HTML5 canvas non-destructive enhancement pipeline.
+ */
+export async function renderAndEnhancePdfPage(
+  pdfUrl: string,
+  pageNumber = 1
+): Promise<EnhancedPdfPageResult> {
+  const rendered = await renderPdfPageToImage(pdfUrl, pageNumber, {
+    maxEdge: 1500,
+    mimeType: "image/png",
+  });
+  const enhanced = await enhancePdfPageImage(rendered.dataUrl);
 
   return {
-    pageNumber: safePage,
-    pageCount,
-    originalDataUrl,
-    enhancedDataUrl,
-    method,
-    cornersFound,
-    appliedSteps,
+    pageNumber: rendered.pageNumber,
+    pageCount: rendered.pageCount,
+    originalDataUrl: rendered.dataUrl,
+    enhancedDataUrl: enhanced.enhancedDataUrl,
+    method: enhanced.method,
+    cornersFound: enhanced.cornersFound,
+    appliedSteps: enhanced.appliedSteps,
   };
 }

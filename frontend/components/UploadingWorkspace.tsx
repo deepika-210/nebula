@@ -67,6 +67,10 @@ import { NebulaLogo } from "./NebulaLogo";
 import { useUploadedFiles } from "./UploadedFilesProvider";
 import { compressImageForUpload } from "@/lib/imageEnhancer";
 import { decodeAudioWaveform } from "@/lib/audioUtils";
+import {
+  enhancePdfPageImage,
+  renderPdfPageToImage,
+} from "@/lib/pdfPageRenderer";
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -407,16 +411,26 @@ export function UploadingWorkspace() {
         const formData = new FormData();
         formData.append("file", file);
 
+        // Render page 1 of the actual PDF in parallel so /compare displays it automatically even after reload
+        const pagePreviewPromise = renderPdfPageToImage(file, 1, {
+          maxEdge: 1280,
+          quality: 0.82,
+          mimeType: "image/jpeg",
+        }).catch(() => null);
+
         updateJob(jobId, {
           progress: 55,
           step: 1,
           statusLabel: "Extracting lines & running Week 2 verification...",
         });
 
-        const pdfRes = await fetch("/api/analyze-pdf", {
-          method: "POST",
-          body: formData,
-        });
+        const [pdfRes, pagePreview] = await Promise.all([
+          fetch("/api/analyze-pdf", {
+            method: "POST",
+            body: formData,
+          }),
+          pagePreviewPromise,
+        ]);
 
         const pdfBody = (await pdfRes.json().catch(() => ({}))) as {
           error?: string;
@@ -504,6 +518,30 @@ export function UploadingWorkspace() {
             : "Saving verified PDF extraction to MongoDB...",
         });
 
+        const originalImageUrl = pagePreview?.dataUrl ?? null;
+        let enhancedImageUrl: string | null = null;
+        let enhancedBy: "opencv_scan" | "canvas" | null = null;
+
+        const looksScannedOrBlurry =
+          !isFileGuardrailFailure &&
+          (a.raw_lines.length === 0 ||
+            a.issues.some(
+              (i) => i.type === "unreadable_line" || i.type === "low_confidence"
+            ) ||
+            /\b(blur|blurry|scanned|scan|image-only|image-based|low.?dpi|tilted|skewed|shadow)\b/i.test(
+              `${file.name} ${a.doc_type ?? ""} ${a.summary ?? ""}`
+            ));
+
+        if (originalImageUrl && looksScannedOrBlurry) {
+          try {
+            const enhanced = await enhancePdfPageImage(originalImageUrl);
+            enhancedImageUrl = enhanced.enhancedDataUrl;
+            enhancedBy = enhanced.method;
+          } catch {
+            // Non-blocking: /compare can still restore client-side from originalImageUrl
+          }
+        }
+
         const compressionMetadata = compressionInfo
           ? {
               original_file: compressionInfo.name,
@@ -552,6 +590,9 @@ export function UploadingWorkspace() {
           accuracy: isFileGuardrailFailure ? 0 : a.accuracy,
           processingTime: pdfBody.processingTime ?? 0,
           status: isFileGuardrailFailure || noContent ? "Failed" : "Completed",
+          originalImageUrl,
+          enhancedImageUrl,
+          enhancedBy,
           availability: isFileGuardrailFailure
             ? `FAILED (${a.file_status ?? "file_error"})`
             : a.validation_status === "PASSED"

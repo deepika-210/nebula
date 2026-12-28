@@ -17,7 +17,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
-  Columns2,
   Copy,
   Download,
   ExternalLink,
@@ -35,6 +34,7 @@ import type { DbRecord } from "@/lib/recordTypes";
 import { triggerFileDownload } from "@/lib/compareData";
 import { exportCorrectedPdf } from "@/lib/exportCorrectedPdf";
 import {
+  enhancePdfPageImage,
   isScannedOrBlurryPdf,
   renderAndEnhancePdfPage,
   type EnhancedPdfPageResult,
@@ -174,8 +174,15 @@ export function ComparePdfTab({
   const issueCardRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const isScannedPdf = useMemo(() => isScannedOrBlurryPdf(record), [record]);
+  const persistedOriginalUrl = record.originalImageUrl || null;
+  const persistedEnhancedUrl = record.enhancedImageUrl || null;
 
-  const [beforeViewMode, setBeforeViewMode] = useState<"lines" | "raw">("lines");
+  const [beforeViewMode, setBeforeViewMode] = useState<"lines" | "raw">(
+    isScannedPdf && Boolean(persistedOriginalUrl) ? "raw" : "lines"
+  );
+  const [afterPreviewMode, setAfterPreviewMode] = useState<"clear" | "scan">(
+    "clear"
+  );
   const [infoViewMode, setInfoViewMode] = useState<
     "info" | "json" | "markdown"
   >("info");
@@ -183,9 +190,12 @@ export function ComparePdfTab({
   const [visualPage, setVisualPage] = useState(1);
   const [visualResult, setVisualResult] =
     useState<EnhancedPdfPageResult | null>(null);
+  const [autoEnhancedUrl, setAutoEnhancedUrl] = useState<string | null>(null);
+  const [autoEnhancedMethod, setAutoEnhancedMethod] = useState<
+    "opencv_scan" | "canvas" | null
+  >(null);
   const [visualLoading, setVisualLoading] = useState(false);
   const [visualError, setVisualError] = useState<string | null>(null);
-  const [compareSideBySide, setCompareSideBySide] = useState(false);
   const [copied, setCopied] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
@@ -212,9 +222,36 @@ export function ComparePdfTab({
       ? sessionPreview.dataUrl
       : null);
 
-  // Automatically render & enhance original PDF page for scanned/blurry PDFs when a local PDF URL is available
+  // Automatically enhance persisted originalImageUrl if enhancedImageUrl wasn't saved yet
+  useEffect(() => {
+    if (!persistedOriginalUrl || persistedEnhancedUrl || !isScannedPdf) return;
+    let active = true;
+
+    async function runAutoEnhance() {
+      setVisualLoading(true);
+      try {
+        const res = await enhancePdfPageImage(persistedOriginalUrl!);
+        if (active) {
+          setAutoEnhancedUrl(res.enhancedDataUrl);
+          setAutoEnhancedMethod(res.method);
+        }
+      } catch {
+        // Crystal Clear View still renders cleanly
+      } finally {
+        if (active) setVisualLoading(false);
+      }
+    }
+
+    void runAutoEnhance();
+    return () => {
+      active = false;
+    };
+  }, [persistedOriginalUrl, persistedEnhancedUrl, isScannedPdf]);
+
+  // Automatically render & enhance local PDF URL (for multi-page browsing or older records without persisted page image)
   useEffect(() => {
     if (!availableRawPdfUrl || !isScannedPdf) return;
+    if (persistedOriginalUrl && visualPage === 1 && !localPdfUrl) return;
     let active = true;
 
     async function runEnhance() {
@@ -246,7 +283,21 @@ export function ComparePdfTab({
     return () => {
       active = false;
     };
-  }, [availableRawPdfUrl, isScannedPdf, visualPage]);
+  }, [availableRawPdfUrl, isScannedPdf, visualPage, persistedOriginalUrl, localPdfUrl]);
+
+  const originalScanSrc =
+    visualResult?.originalDataUrl ?? persistedOriginalUrl ?? null;
+  const restoredScanSrc =
+    visualResult?.enhancedDataUrl ??
+    persistedEnhancedUrl ??
+    autoEnhancedUrl ??
+    null;
+  const restoredMethod =
+    visualResult?.method ??
+    (persistedEnhancedUrl ? record.enhancedBy : null) ??
+    autoEnhancedMethod ??
+    "canvas";
+  const hasBeforeVisual = Boolean(originalScanSrc || availableRawPdfUrl);
 
   const extracted = useMemo(
     () => (record.extractedJson ?? {}) as Record<string, unknown>,
@@ -875,19 +926,8 @@ export function ComparePdfTab({
                 Clear pinpoint
               </button>
             )}
-            {availableRawPdfUrl && (
+            {hasBeforeVisual && (
               <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setBeforeViewMode("lines")}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
-                    beforeViewMode === "lines"
-                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  Line View
-                </button>
                 <button
                   type="button"
                   onClick={() => setBeforeViewMode("raw")}
@@ -897,7 +937,18 @@ export function ComparePdfTab({
                       : "text-slate-600 dark:text-slate-300"
                   }`}
                 >
-                  Raw PDF
+                  Original Scan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBeforeViewMode("lines")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                    beforeViewMode === "lines"
+                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  Line-by-Line Text
                 </button>
               </div>
             )}
@@ -916,15 +967,18 @@ export function ComparePdfTab({
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm dark:border-slate-700/80 dark:bg-slate-900/60">
-          {beforeViewMode === "raw" && availableRawPdfUrl ? (
-            visualResult ? (
+          {beforeViewMode === "raw" && hasBeforeVisual ? (
+            originalScanSrc ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-800">
-                    Original Blurry PDF &middot; Page {visualResult.pageNumber} of{" "}
-                    {visualResult.pageCount}
+                    Original PDF Scan &middot; Page{" "}
+                    {visualResult?.pageNumber ?? 1}
+                    {visualResult && visualResult.pageCount > 1
+                      ? ` of ${visualResult.pageCount}`
+                      : ""}
                   </span>
-                  {visualResult.pageCount > 1 && (
+                  {visualResult && visualResult.pageCount > 1 && (
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
@@ -956,15 +1010,15 @@ export function ComparePdfTab({
                 <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={visualResult.originalDataUrl}
-                    alt={`Original PDF page ${visualResult.pageNumber}`}
-                    className="max-h-[520px] w-auto rounded-lg object-contain shadow-sm"
+                    src={originalScanSrc}
+                    alt={`Original PDF page ${visualResult?.pageNumber ?? 1}`}
+                    className="max-h-[540px] w-auto rounded-lg object-contain shadow-sm"
                   />
                 </div>
               </div>
             ) : (
               <iframe
-                src={availableRawPdfUrl}
+                src={availableRawPdfUrl!}
                 title={record.fileName}
                 className="h-[520px] w-full rounded-xl border border-slate-200 bg-white"
               />
@@ -1113,66 +1167,90 @@ export function ComparePdfTab({
           AFTER: EXTRACTED &amp; VERIFIED DATA
         </h2>
 
-        {/* Dedicated Enhanced & Clarified PDF Preview Card (for scanned/blurry PDFs) */}
-        {(isScannedPdf || Boolean(visualResult)) && (
+        {/* Crystal-Clear Restored Document Preview (default automatic view — zero blur or reload needed) */}
+        {(hasLiveExtraction || Boolean(restoredScanSrc) || isScannedPdf) && (
           <div className="nebula-card-grid overflow-hidden rounded-2xl border border-emerald-200/90 p-6 dark:border-emerald-500/35">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
                   <Sparkles className="h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-bold tracking-wide text-slate-900 uppercase dark:text-white">
-                    Enhanced &amp; Clarified PDF Preview
+                    Enhanced &amp; Clarified Document Preview
                   </h3>
                   <div className="mt-1 flex flex-wrap gap-1.5">
-                    {(
-                      visualResult?.appliedSteps ?? [
-                        "Contrast Enhanced",
-                        "Noise Reduced",
-                        "Sharpened",
-                      ]
-                    ).map((step) => (
-                      <span
-                        key={step}
-                        className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
-                      >
-                        {step}
-                      </span>
-                    ))}
-                    {visualResult && (
-                      <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
-                        {visualResult.method === "opencv_scan"
-                          ? "OpenCV.js Restored"
-                          : "Canvas Enhanced"}
-                      </span>
+                    {afterPreviewMode === "clear" ? (
+                      <>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                          Reconstructed Crisp Layout
+                        </span>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                          Zero Blur / Pure White Sheet
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {(
+                          visualResult?.appliedSteps ?? [
+                            "Contrast Enhanced",
+                            "Noise Reduced",
+                            "Sharpened",
+                          ]
+                        ).map((step) => (
+                          <span
+                            key={step}
+                            className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                          >
+                            {step}
+                          </span>
+                        ))}
+                        {restoredScanSrc && (
+                          <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                            {restoredMethod === "opencv_scan"
+                              ? "OpenCV.js Restored"
+                              : "Canvas Enhanced"}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
               </div>
 
-              {visualResult && (
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
                   <button
                     type="button"
-                    onClick={() => setCompareSideBySide((prev) => !prev)}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      compareSideBySide
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    onClick={() => setAfterPreviewMode("clear")}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      afterPreviewMode === "clear"
+                        ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-900 dark:text-emerald-400"
+                        : "text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    <Columns2 className="h-3.5 w-3.5" />
-                    {compareSideBySide
-                      ? "Clear Only"
-                      : "Compare Original vs Clear"}
+                    Crystal Clear View
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setAfterPreviewMode("scan")}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      afterPreviewMode === "scan"
+                        ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-900 dark:text-emerald-400"
+                        : "text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    Restored Scan
+                  </button>
+                </div>
+
+                {afterPreviewMode === "scan" && restoredScanSrc && (
                   <button
                     type="button"
                     onClick={() => {
                       const a = document.createElement("a");
-                      a.href = visualResult.enhancedDataUrl;
-                      a.download = `enhanced_p${visualResult.pageNumber}_${record.fileName.replace(/\.pdf$/i, "")}.png`;
+                      a.href = restoredScanSrc;
+                      a.download = `restored_p${visualResult?.pageNumber ?? 1}_${record.fileName.replace(/\.pdf$/i, "")}.png`;
                       a.click();
                     }}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
@@ -1180,58 +1258,186 @@ export function ComparePdfTab({
                     <Download className="h-3.5 w-3.5" />
                     Download Clear Page
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
-            {visualLoading ? (
+            {afterPreviewMode === "clear" ? (
+              /* Reconstructed Pure-White Sharp Document Sheet (100% real extracted data) */
+              <div className="mx-auto max-w-3xl rounded-xl border border-slate-300/90 bg-white p-6 text-slate-900 shadow-md sm:p-8">
+                {/* Sheet Header */}
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
+                  <div>
+                    <p className="text-[10px] font-bold tracking-[0.16em] text-slate-500 uppercase">
+                      {typeof extracted.doc_type === "string" &&
+                      extracted.doc_type.trim()
+                        ? extracted.doc_type
+                        : "Verified Document"}
+                    </p>
+                    <h4 className="mt-1 text-xl font-extrabold tracking-tight text-slate-950">
+                      {record.merchant || record.fileName}
+                    </h4>
+                  </div>
+
+                  <div className="space-y-1 text-right text-xs">
+                    {record.billNo && (
+                      <p className="font-mono font-bold text-slate-800">
+                        Ref: {record.billNo}
+                      </p>
+                    )}
+                    {record.date && (
+                      <p className="font-medium text-slate-600">
+                        Date: {record.date}
+                      </p>
+                    )}
+                    {validationStatus && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                          validationStatus === "PASSED"
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                            : "border-rose-300 bg-rose-50 text-rose-800"
+                        }`}
+                      >
+                        {validationStatus === "PASSED" ? (
+                          <ShieldCheck className="h-3 w-3" />
+                        ) : (
+                          <ShieldAlert className="h-3 w-3" />
+                        )}
+                        {validationStatus}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sheet Metadata Grid */}
+                {structuredFields.length > 0 && (
+                  <div className="mt-5 grid grid-cols-1 gap-x-6 gap-y-2.5 border-b border-slate-200 pb-5 sm:grid-cols-2">
+                    {structuredFields.map((f, idx) => {
+                      const isMissing = !f.value || f.value.trim() === "";
+                      return (
+                        <div
+                          key={`sheet-f-${idx}`}
+                          className="flex items-baseline justify-between gap-3 border-b border-dotted border-slate-200 pb-1 text-xs"
+                        >
+                          <span className="font-semibold text-slate-600">
+                            {f.label}
+                          </span>
+                          <span
+                            className={`text-right font-mono font-bold ${
+                              isMissing ? "text-rose-700" : "text-slate-950"
+                            }`}
+                          >
+                            {isMissing ? "[MISSING]" : f.value}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Sheet Line Items Table */}
+                {pdfLineItems.length > 0 && (
+                  <div className="mt-5 overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b-2 border-slate-800 text-[10.5px] font-bold tracking-wider text-slate-700 uppercase">
+                          <th className="w-8 py-2">#</th>
+                          <th className="py-2">Description</th>
+                          <th className="py-2 text-right">Qty</th>
+                          <th className="py-2 text-right">Unit Price</th>
+                          <th className="py-2 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {pdfLineItems.map((it, idx) => (
+                          <tr key={`sheet-li-${idx}`}>
+                            <td className="py-2.5 font-mono text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 font-semibold text-slate-900">
+                              {it.item}
+                            </td>
+                            <td className="py-2.5 text-right font-mono text-slate-700">
+                              {it.qty}
+                            </td>
+                            <td className="py-2.5 text-right font-mono text-slate-700">
+                              {it.unit_price !== undefined &&
+                              it.unit_price !== null
+                                ? formatAmount(it.unit_price, currency)
+                                : "—"}
+                            </td>
+                            <td className="py-2.5 text-right font-mono font-bold text-slate-950">
+                              {formatAmount(it.amount, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Sheet Totals Block */}
+                {financialRows.length > 0 && (
+                  <div className="mt-5 flex justify-end">
+                    <div className="w-full max-w-xs space-y-1.5 rounded-lg bg-slate-50 p-3.5 text-xs">
+                      {financialRows.map((row) => (
+                        <div
+                          key={`sheet-tot-${row.label}`}
+                          className={`flex items-center justify-between gap-4 ${
+                            row.corrected
+                              ? "border-t border-emerald-200 pt-1.5 font-extrabold text-emerald-700"
+                              : /total/i.test(row.label)
+                                ? "border-t border-slate-300 pt-1.5 font-extrabold text-slate-950"
+                                : "text-slate-700"
+                          }`}
+                        >
+                          <span>{row.label}</span>
+                          <span className="font-mono">{row.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {normalizedSummary?.amount_in_words && (
+                  <p className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-700">
+                    <span className="font-bold text-slate-900 uppercase">
+                      Amount in Words:{" "}
+                    </span>
+                    <span className="italic">
+                      {normalizedSummary.amount_in_words}
+                    </span>
+                  </p>
+                )}
+
+                {structuredFields.length === 0 &&
+                  pdfLineItems.length === 0 &&
+                  financialRows.length === 0 && (
+                    <p className="py-6 text-center text-xs text-slate-500">
+                      {record.summary}
+                    </p>
+                  )}
+              </div>
+            ) : visualLoading ? (
               <div className="flex min-h-[220px] flex-col items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-300">
                 <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
-                <span>
-                  Rendering page {visualPage} &amp; applying OpenCV.js / canvas
-                  restoration...
-                </span>
+                <span>Applying OpenCV.js / canvas restoration...</span>
               </div>
             ) : visualError ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
                 {visualError}
               </div>
-            ) : visualResult ? (
+            ) : restoredScanSrc ? (
               <div className="space-y-3">
-                <div
-                  className={`grid grid-cols-1 gap-4 ${
-                    compareSideBySide ? "md:grid-cols-2" : ""
-                  }`}
-                >
-                  {compareSideBySide && (
-                    <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3 dark:border-slate-700 dark:bg-slate-900">
-                      <p className="mb-2 text-[10.5px] font-bold tracking-wider text-slate-500 uppercase">
-                        Original Blurry Page {visualResult.pageNumber}
-                      </p>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={visualResult.originalDataUrl}
-                        alt={`Original PDF page ${visualResult.pageNumber}`}
-                        className="mx-auto max-h-[500px] w-auto rounded-lg object-contain shadow-sm"
-                      />
-                    </div>
-                  )}
-                  <div className="overflow-hidden rounded-xl border border-emerald-200/80 bg-white p-3 dark:border-emerald-500/30 dark:bg-slate-950">
-                    {compareSideBySide && (
-                      <p className="mb-2 text-[10.5px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
-                        Enhanced &amp; Clarified Page {visualResult.pageNumber}
-                      </p>
-                    )}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={visualResult.enhancedDataUrl}
-                      alt={`Enhanced clear PDF page ${visualResult.pageNumber}`}
-                      className="mx-auto max-h-[500px] w-auto rounded-lg object-contain shadow-sm"
-                    />
-                  </div>
+                <div className="overflow-hidden rounded-xl border border-emerald-200/80 bg-white p-3 dark:border-emerald-500/30 dark:bg-slate-950">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={restoredScanSrc}
+                    alt={`Restored clear PDF page ${visualResult?.pageNumber ?? 1}`}
+                    className="mx-auto max-h-[540px] w-auto rounded-lg object-contain shadow-sm"
+                  />
                 </div>
-
-                {visualResult.pageCount > 1 && (
+                {visualResult && visualResult.pageCount > 1 && (
                   <div className="flex items-center justify-center gap-3 pt-1">
                     <button
                       type="button"
@@ -1262,20 +1468,18 @@ export function ComparePdfTab({
                 )}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-emerald-300/80 bg-emerald-50/40 px-6 py-8 text-center dark:border-emerald-500/30 dark:bg-emerald-950/15">
-                <Sparkles className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                  Load the local PDF file to render its original blurry page in{" "}
-                  <strong>BEFORE</strong> and generate the restored clear page
-                  here (runs locally in your browser — no extra API call).
+              /* Fallback only for older records uploaded before automatic page-image persistence */
+              <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-8 text-center dark:border-slate-700 dark:bg-slate-900/40">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  This older record has no saved raster scan image yet.
                 </p>
                 <button
                   type="button"
                   onClick={() => visualInputRef.current?.click()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  Load PDF for Visual Restore
+                  Select PDF to Generate Scan
                 </button>
               </div>
             )}
