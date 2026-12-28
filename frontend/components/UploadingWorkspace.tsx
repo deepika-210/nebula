@@ -108,6 +108,15 @@ interface ActiveJob {
   statusLabel: string;
 }
 
+interface BatchStatus {
+  active: boolean;
+  total: number;
+  completed: number;
+  succeeded: number;
+  failed: number;
+  currentFileName: string;
+}
+
 const FILTER_TABS: FilterCategory[] = [
   "All",
   "Images",
@@ -150,6 +159,8 @@ export function UploadingWorkspace() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
   const idCounterRef = useRef(1);
+  const batchQueueRef = useRef<Array<{ file: File; sourceLabel?: string }>>([]);
+  const isBatchRunningRef = useRef(false);
 
   const [selectedProfile, setSelectedProfile] =
     useState<ExtractionProfileId>("auto");
@@ -159,6 +170,14 @@ export function UploadingWorkspace() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [jobs, setJobs] = useState<ActiveJob[]>([]);
+  const [batchStatus, setBatchStatus] = useState<BatchStatus>({
+    active: false,
+    total: 0,
+    completed: 0,
+    succeeded: 0,
+    failed: 0,
+    currentFileName: "",
+  });
   const [records, setRecords] = useState<DbRecord[]>([]);
   const [kpis, setKpis] = useState<WorkspaceKpis>({
     totalProcessed: 0,
@@ -346,7 +365,12 @@ export function UploadingWorkspace() {
   );
 
   const handleSelectedFile = useCallback(
-    async (file: File, sourceLabel?: string) => {
+    async (
+      file: File,
+      sourceLabel?: string,
+      options?: { autoRedirect?: boolean }
+    ): Promise<boolean> => {
+      const shouldRedirect = options?.autoRedirect !== false;
       const lower = file.name.toLowerCase();
       const isBlocked =
         BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
@@ -358,13 +382,20 @@ export function UploadingWorkspace() {
           file.size,
           "Unsupported/executable MIME type blocked"
         );
-        return;
+        return false;
       }
 
       if (file.size > MAX_FILE_BYTES) {
-        setOversizedFile(buildOversizedInfo(file));
-        setCompressionOpen(true);
-        return;
+        if (shouldRedirect) {
+          setOversizedFile(buildOversizedInfo(file));
+          setCompressionOpen(true);
+        } else {
+          pushToast(
+            "error",
+            `Skipped "${file.name}" (${formatBytesToMB(file.size)} MB) — exceeds 25 MB batch limit.`
+          );
+        }
+        return false;
       }
 
       const category = getFileCategory(file.name, file.type);
@@ -498,10 +529,16 @@ export function UploadingWorkspace() {
           if (saved) {
             pushToast(
               "success",
-              `Analyzed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+              shouldRedirect
+                ? `Analyzed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+                : `Analyzed "${saved.fileName}" in ${saved.processingTime}s.`
             );
-            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            if (shouldRedirect) {
+              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            }
+            return true;
           }
+          return false;
         } catch (err) {
           removeJob(jobId);
           pushToast(
@@ -510,8 +547,8 @@ export function UploadingWorkspace() {
               ? err.message
               : "Image analysis failed. Please try again."
           );
+          return false;
         }
-        return;
       }
 
       // REAL AUDIO FLOW: Decode real waveform -> POST /api/analyze-audio -> DB -> /compare?id=<id>
@@ -628,10 +665,16 @@ export function UploadingWorkspace() {
           if (saved) {
             pushToast(
               "success",
-              `Transcribed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+              shouldRedirect
+                ? `Transcribed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+                : `Transcribed "${saved.fileName}" in ${saved.processingTime}s.`
             );
-            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            if (shouldRedirect) {
+              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            }
+            return true;
           }
+          return false;
         } catch (err) {
           removeJob(jobId);
           pushToast(
@@ -640,8 +683,8 @@ export function UploadingWorkspace() {
               ? err.message
               : "Audio transcription failed. Please try again."
           );
+          return false;
         }
-        return;
       }
 
       // PDF files: auto-analyze via Gemini PDF API + Week 2 Verifier & save immediately to MongoDB
@@ -691,16 +734,30 @@ export function UploadingWorkspace() {
                 page: number;
                 confidence: number;
                 source_text?: string;
+                missing_reason?: string | null;
               }>;
               line_items: Array<{
                 item: string;
                 qty: number;
+                unit_price?: number | null;
                 amount: number;
+                raw_amount?: string | null;
                 confidence: number;
                 line_number: number;
                 page: number;
+                merged_from_pages?: number[];
                 source_text?: string;
               }>;
+              page_metadata?: Array<{
+                page: number;
+                type: string;
+                orientation?: "portrait" | "landscape";
+                notes?: string;
+              }>;
+              normalized_summary?: Record<string, unknown>;
+              doc_type?: string | null;
+              file_status?: string;
+              file_error?: string | null;
               merchant: string | null;
               date: string | null;
               billNo: string | null;
@@ -721,17 +778,21 @@ export function UploadingWorkspace() {
                 page: number;
                 line_number: number;
                 source_text: string;
+                resolution_status?: string;
               }>;
             };
           };
 
-          if (!pdfRes.ok || !pdfBody.analysis) {
+          // Persist structured file-guardrail failures returned by /api/analyze-pdf (e.g. encrypted/corrupted/fake .pdf)
+          if (!pdfBody.analysis) {
             throw new Error(
               pdfBody.error || `PDF analysis failed (HTTP ${pdfRes.status}).`
             );
           }
 
           const a = pdfBody.analysis;
+          const isFileGuardrailFailure =
+            !pdfRes.ok || (a.file_status !== undefined && a.file_status !== "ok");
           const noContent =
             a.raw_lines.length === 0 &&
             a.structured_fields.length === 0 &&
@@ -740,7 +801,9 @@ export function UploadingWorkspace() {
           updateJob(jobId, {
             progress: 88,
             step: 2,
-            statusLabel: "Saving verified PDF extraction to MongoDB...",
+            statusLabel: isFileGuardrailFailure
+              ? "Logging PDF guardrail error to MongoDB..."
+              : "Saving verified PDF extraction to MongoDB...",
           });
 
           const saved = await persistRecord({
@@ -748,14 +811,16 @@ export function UploadingWorkspace() {
             mimeType: file.type || "application/pdf",
             fileSize: file.size,
             sizeLabel,
-            category: "Documents",
+            category: isFileGuardrailFailure ? "Failed" : "Documents",
             contentType: "Document / PDF",
-            pipelineType: "Gemini PDF + Week 2 Verifier",
+            pipelineType: isFileGuardrailFailure
+              ? "PDF File Guardrail"
+              : "Gemini PDF + Week 2 Verifier",
             detectedType:
               a.line_items.length > 0 || a.total !== null
                 ? "invoice"
                 : "document",
-            isDocumentOrReceipt: !noContent,
+            isDocumentOrReceipt: !noContent && !isFileGuardrailFailure,
             merchant: a.merchant,
             date: a.date,
             billNo: a.billNo,
@@ -773,19 +838,34 @@ export function UploadingWorkspace() {
               (i) => `P${i.page}:L${i.line_number} [${i.type}] ${i.message}`
             ),
             summary: a.summary,
-            qualityNotes: `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
-            accuracy: a.accuracy,
+            qualityNotes: isFileGuardrailFailure
+              ? `File validation failed: ${a.file_status ?? "error"}.`
+              : `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
+            accuracy: isFileGuardrailFailure ? 0 : a.accuracy,
             processingTime: pdfBody.processingTime ?? 0,
-            status: "Completed",
-            availability:
-              a.validation_status === "PASSED"
+            status: isFileGuardrailFailure || noContent ? "Failed" : "Completed",
+            availability: isFileGuardrailFailure
+              ? `FAILED (${a.file_status ?? "file_error"})`
+              : a.validation_status === "PASSED"
                 ? `PASSED (${a.accuracy}% conf)`
                 : `FAILED (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"})`,
             extractedJson: {
               source: sourceLabel ?? "Local Upload",
               model: pdfBody.model ?? "gemini-3.5-flash-lite",
-              status: noContent ? "unreadable" : "verified",
+              status: isFileGuardrailFailure
+                ? "error"
+                : noContent
+                  ? "unreadable"
+                  : "verified",
+              errorMessage: isFileGuardrailFailure
+                ? (a.file_error ?? pdfBody.error ?? a.summary)
+                : undefined,
+              file_status: a.file_status ?? "ok",
+              file_error: a.file_error ?? null,
+              doc_type: a.doc_type ?? null,
               page_count: a.page_count,
+              page_metadata: a.page_metadata ?? [],
+              normalized_summary: a.normalized_summary ?? undefined,
               raw_text: a.raw_text,
               raw_lines: a.raw_lines,
               structured_fields: a.structured_fields,
@@ -806,12 +886,25 @@ export function UploadingWorkspace() {
 
           removeJob(jobId);
           if (saved) {
-            pushToast(
-              "success",
-              `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
-            );
-            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            if (isFileGuardrailFailure) {
+              pushToast(
+                "error",
+                `"${saved.fileName}" failed validation: ${a.file_error ?? a.summary}`
+              );
+            } else {
+              pushToast(
+                "success",
+                shouldRedirect
+                  ? `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
+                  : `Verified "${saved.fileName}" (${a.validation_status}).`
+              );
+            }
+            if (shouldRedirect) {
+              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            }
+            return !isFileGuardrailFailure;
           }
+          return false;
         } catch (err) {
           removeJob(jobId);
           pushToast(
@@ -820,8 +913,8 @@ export function UploadingWorkspace() {
               ? err.message
               : "PDF analysis failed. Please try again."
           );
+          return false;
         }
-        return;
       }
 
       // CSV / other non-image, non-audio, non-PDF files: persist metadata & open /compare?id=...
@@ -876,14 +969,19 @@ export function UploadingWorkspace() {
         removeJob(jobId);
         if (saved) {
           pushToast("success", `Saved "${saved.fileName}" to database.`);
-          router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          if (shouldRedirect) {
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+          return true;
         }
+        return false;
       } catch (err) {
         removeJob(jobId);
         pushToast(
           "error",
           err instanceof Error ? err.message : "Could not save file record."
         );
+        return false;
       }
     },
     [
@@ -896,6 +994,99 @@ export function UploadingWorkspace() {
       saveImageFile,
       updateJob,
     ]
+  );
+
+  // Process multiple selected/dropped files sequentially to avoid overwhelming API/browser
+  const enqueueFiles = useCallback(
+    async (files: File[], sourceLabel?: string) => {
+      if (files.length === 0) return;
+
+      // Single-file upload when idle keeps identical auto-redirect behavior
+      if (!isBatchRunningRef.current && files.length === 1) {
+        await handleSelectedFile(files[0], sourceLabel, {
+          autoRedirect: true,
+        });
+        return;
+      }
+
+      const incoming = files.map((file) => ({ file, sourceLabel }));
+      batchQueueRef.current.push(...incoming);
+
+      if (isBatchRunningRef.current) {
+        setBatchStatus((prev) => ({
+          ...prev,
+          total: prev.total + incoming.length,
+        }));
+        pushToast(
+          "info",
+          `Queued ${incoming.length} more file${incoming.length === 1 ? "" : "s"} for sequential processing.`
+        );
+        return;
+      }
+
+      isBatchRunningRef.current = true;
+      let total = batchQueueRef.current.length;
+      let completed = 0;
+      let succeeded = 0;
+      let failed = 0;
+
+      setBatchStatus({
+        active: true,
+        total,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentFileName: batchQueueRef.current[0]?.file.name ?? "",
+      });
+
+      while (batchQueueRef.current.length > 0) {
+        const nextItem = batchQueueRef.current.shift()!;
+        total = completed + 1 + batchQueueRef.current.length;
+
+        setBatchStatus({
+          active: true,
+          total,
+          completed,
+          succeeded,
+          failed,
+          currentFileName: nextItem.file.name,
+        });
+
+        const ok = await handleSelectedFile(nextItem.file, nextItem.sourceLabel, {
+          autoRedirect: false,
+        });
+
+        completed += 1;
+        if (ok) succeeded += 1;
+        else failed += 1;
+        total = completed + batchQueueRef.current.length;
+
+        setBatchStatus({
+          active: batchQueueRef.current.length > 0,
+          total,
+          completed,
+          succeeded,
+          failed,
+          currentFileName: batchQueueRef.current[0]?.file.name ?? "",
+        });
+      }
+
+      isBatchRunningRef.current = false;
+      setBatchStatus({
+        active: false,
+        total: 0,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentFileName: "",
+      });
+
+      pushToast(
+        failed > 0 ? "info" : "success",
+        `Batch complete: ${completed} processed (${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ""}).`
+      );
+    },
+    [handleSelectedFile, pushToast]
   );
 
   // Global window paste listener (Ctrl+V anywhere outside text inputs)
@@ -1024,7 +1215,7 @@ export function UploadingWorkspace() {
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     if (files.length > 0) {
-      void handleSelectedFile(files[0]);
+      void enqueueFiles(files);
     }
     event.target.value = "";
   };
@@ -1034,7 +1225,7 @@ export function UploadingWorkspace() {
     setIsDragging(false);
     const files = Array.from(event.dataTransfer.files ?? []);
     if (files.length > 0) {
-      void handleSelectedFile(files[0]);
+      void enqueueFiles(files);
     }
   };
 
@@ -1543,10 +1734,11 @@ export function UploadingWorkspace() {
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept={activeProfileConfig.accept}
             onChange={handleFileInputChange}
             className="hidden"
-            aria-label="Choose a file to upload"
+            aria-label="Choose one or more files to upload"
           />
 
           <div
@@ -1745,14 +1937,35 @@ export function UploadingWorkspace() {
       </section>
 
       {/* Active Batch Processing Queue — hidden when idle */}
-      {jobs.length > 0 && (
+      {(jobs.length > 0 || batchStatus.active) && (
         <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
             <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-800 sm:text-sm dark:text-slate-100">
               <Zap className="h-4 w-4 text-amber-500" />
-              Active Processing ({jobs.length})
+              {batchStatus.active
+                ? `Processing ${Math.min(batchStatus.completed + 1, batchStatus.total)} of ${batchStatus.total}: ${batchStatus.currentFileName}...`
+                : `Active Processing (${jobs.length})`}
             </h2>
+            {batchStatus.active && (
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                {batchStatus.completed} / {batchStatus.total} done
+                {batchStatus.failed > 0 ? ` · ${batchStatus.failed} failed` : ""}
+              </span>
+            )}
           </div>
+
+          {batchStatus.active && batchStatus.total > 1 && (
+            <div className="border-b border-slate-200/70 bg-blue-50/40 px-5 py-2.5 dark:border-slate-800 dark:bg-blue-950/20">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{
+                    width: `${Math.round((batchStatus.completed / batchStatus.total) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
             {jobs.map((job) => (
