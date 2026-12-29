@@ -1,28 +1,12 @@
 import { NextResponse } from "next/server";
 import type { AudioEntities, AudioSegment } from "@/lib/recordTypes";
 import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
+import { inspectAudioUpload } from "@/lib/audioFormatGuard";
 import { validateDocument } from "@/lib/verification/validator";
 import { detectConflicts } from "@/lib/verification/conflictDetector";
 import { computeConfidence } from "@/lib/verification/confidence";
 
 const AUDIO_MODEL = "gemini-3.5-flash-lite";
-
-function normalizeAudioMime(rawMime: string, fileName: string): string {
-  const lower = (rawMime || "").split(";")[0].trim().toLowerCase();
-  if (lower.startsWith("audio/")) {
-    if (lower === "audio/x-wav" || lower === "audio/wave") return "audio/wav";
-    if (lower === "audio/mp3" || lower === "audio/x-mpeg") return "audio/mpeg";
-    if (lower === "audio/x-m4a") return "audio/mp4";
-    return lower;
-  }
-  const name = fileName.toLowerCase();
-  if (name.endsWith(".mp3")) return "audio/mpeg";
-  if (name.endsWith(".m4a") || name.endsWith(".mp4")) return "audio/mp4";
-  if (name.endsWith(".ogg") || name.endsWith(".oga")) return "audio/ogg";
-  if (name.endsWith(".flac")) return "audio/flac";
-  if (name.endsWith(".webm")) return "audio/webm";
-  return "audio/wav";
-}
 
 function stripDataUrlPrefix(dataUrl: string, fallbackMime: string) {
   const match = dataUrl.match(/^data:([^;]+)(?:;[^,]*)?;base64,(.+)$/);
@@ -71,8 +55,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let fileName = "uploaded_audio.wav";
-  let mimeType = "audio/wav";
+  let fileName = "uploaded_audio";
+  let mimeType = "application/octet-stream";
+  let rawBuffer: Buffer;
   let base64Data = "";
 
   try {
@@ -87,9 +72,10 @@ export async function POST(request: Request) {
         );
       }
       fileName = file.name || fileName;
-      mimeType = normalizeAudioMime(file.type, fileName);
+      mimeType = file.type || "";
       const arrayBuf = await file.arrayBuffer();
-      base64Data = Buffer.from(arrayBuf).toString("base64");
+      rawBuffer = Buffer.from(arrayBuf);
+      base64Data = rawBuffer.toString("base64");
     } else {
       const body = (await request.json()) as {
         audioDataUrl?: string;
@@ -105,10 +91,11 @@ export async function POST(request: Request) {
       fileName = body.fileName || fileName;
       const stripped = stripDataUrlPrefix(
         body.audioDataUrl,
-        body.mimeType || "audio/wav"
+        body.mimeType || ""
       );
-      mimeType = normalizeAudioMime(stripped.mimeType, fileName);
-      base64Data = stripped.base64Data;
+      mimeType = stripped.mimeType;
+      base64Data = stripped.base64Data.replace(/\s+/g, "");
+      rawBuffer = Buffer.from(base64Data, "base64");
     }
   } catch {
     return NextResponse.json(
@@ -116,6 +103,19 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
+
+  const inspection = inspectAudioUpload(rawBuffer, mimeType, fileName);
+  if (!inspection.ok) {
+    return NextResponse.json(
+      {
+        error: inspection.error || "Invalid or unsupported audio file.",
+        discrepancies: inspection.discrepancies,
+      },
+      { status: 400 }
+    );
+  }
+  mimeType = inspection.mimeType;
+  const formatDiscrepancies = inspection.discrepancies;
 
   const prompt = `You are a precision speech-to-text transcription and entity extraction engine. Listen carefully to the provided audio file (${fileName}) and return ONLY a valid JSON object matching this exact schema (no markdown, no commentary):
 
@@ -152,7 +152,7 @@ STRICT RULES:
 2. "segments": List each real spoken turn with approximate timestamps ("00:00", "00:05", etc.), speaker label ("Speaker 1", "Speaker 2", etc.), verbatim "text", and realistic integer "confidence" (0-100). If no speech exists, return [].
 3. "entities": Extract ONLY entities genuinely mentioned in the audio. Any entity NOT explicitly spoken MUST be null (or [] for "items"). NEVER fabricate names like "David Miller" or fake order IDs.
 4. "summary": 1 crisp factual sentence summarizing what the actual audio contains.
-5. "detectedIssues": list real audio quality observations (e.g., "Background hum", "Low vocal volume", "Clipping", "Room echo", or [] if clean).
+5. "detectedIssues": list real audio quality observations and discrepancies (e.g., "Background hum/noise", "Echo or room reverb", "Low vocal volume", "Clipping/distortion", "Extreme volume swings", "Long silence gaps", "Multiple overlapping speakers", or [] if clean).
 6. "accuracy": honest integer 0-100 reflecting intelligibility and transcription confidence.`;
 
   try {
@@ -275,11 +275,14 @@ STRICT RULES:
     const noSpeech = !transcriptText.trim();
     const transcript = noSpeech ? "" : transcriptText;
 
-    const detectedIssues = Array.isArray(parsed.detectedIssues)
-      ? parsed.detectedIssues
-          .map((i) => (typeof i === "string" ? i.trim() : ""))
-          .filter(Boolean)
-      : [];
+    const detectedIssues = [
+      ...formatDiscrepancies,
+      ...(Array.isArray(parsed.detectedIssues)
+        ? parsed.detectedIssues
+            .map((i) => (typeof i === "string" ? i.trim() : ""))
+            .filter(Boolean)
+        : []),
+    ];
 
     if (noSpeech) {
       detectedIssues.push(
@@ -375,6 +378,9 @@ STRICT RULES:
       validation,
       conflicts,
       evidence,
+      detectedFormat: inspection.format,
+      mimeTypeUsed: mimeType,
+      formatDiscrepancies,
       processingTime,
       model: modelUsed,
     });

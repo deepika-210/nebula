@@ -64,7 +64,7 @@ export const EXTRACTION_PROFILE_CONFIGS: ExtractionProfileConfig[] = [
   {
     id: "audio",
     label: "Audio Speech-to-Text",
-    accept: "audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm",
+    accept: "audio/*,.wav,.mp3,.m4a,.flac,.ogg,.oga,.opus,.webm",
     helperCaption:
       "Accepts Audio Recordings (.wav, .mp3, .m4a, .flac, .ogg, .webm) • Max 25MB limit",
     routeSummary: "Librosa + Noisereduce + Faster-Whisper transcription.",

@@ -147,7 +147,7 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
   }
   if (
     mimeType.startsWith("audio/") ||
-    /\.(wav|mp3|m4a|flac|ogg|webm)$/.test(lower)
+    /\.(wav|mp3|m4a|flac|ogg|oga|opus|webm)$/.test(lower)
   ) {
     return "Audio";
   }
@@ -908,20 +908,21 @@ export function UploadingWorkspace() {
             statusLabel: "Transcribing speech & extracting entities...",
           });
 
+          const audioForm = new FormData();
+          audioForm.append("file", file);
+
           const analyzeRes = await fetch("/api/analyze-audio", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              audioDataUrl,
-              mimeType: file.type || "audio/wav",
-              fileName: file.name,
-            }),
+            body: audioForm,
           });
 
           const analyzeBody = (await analyzeRes.json().catch(() => ({}))) as {
             error?: string;
             processingTime?: number;
             model?: string;
+            detectedFormat?: string | null;
+            mimeTypeUsed?: string | null;
+            formatDiscrepancies?: string[];
             analysis?: {
               transcript: string;
               segments: DbRecord["segments"];
@@ -942,6 +943,18 @@ export function UploadingWorkspace() {
           }
 
           const a = analyzeBody.analysis;
+          const resolvedMime =
+            analyzeBody.mimeTypeUsed || file.type || "application/octet-stream";
+          const audioIssues = [...(a.detectedIssues ?? [])];
+          // MongoDB inline data URL cap (~10 MB base64 ≈ ~7.5 MB raw audio)
+          const inlinePlaybackNote =
+            audioDataUrl.length > 10 * 1024 * 1024
+              ? "Audio exceeds 7.5 MB inline playback limit — transcript saved, inline waveform replay unavailable."
+              : null;
+          if (inlinePlaybackNote && !audioIssues.includes(inlinePlaybackNote)) {
+            audioIssues.push(inlinePlaybackNote);
+          }
+
           updateJob(jobId, {
             progress: 86,
             step: 2,
@@ -950,16 +963,16 @@ export function UploadingWorkspace() {
 
           const saved = await persistRecord({
             fileName: file.name,
-            mimeType: file.type || "audio/wav",
+            mimeType: resolvedMime,
             fileSize: file.size,
             sizeLabel,
             category: "Audio",
-            contentType: `Audio / ${ext}`,
+            contentType: `Audio / ${(analyzeBody.detectedFormat || ext).toUpperCase()}`,
             pipelineType: "Gemini 3.5 Flash-Lite Audio",
             detectedType: "audio",
             isDocumentOrReceipt: false,
             summary: a.summary,
-            detectedIssues: a.detectedIssues,
+            detectedIssues: audioIssues,
             accuracy: a.accuracy,
             processingTime: analyzeBody.processingTime ?? 1.8,
             status: "Completed",
@@ -975,6 +988,8 @@ export function UploadingWorkspace() {
             extractedJson: {
               source: sourceLabel ?? "Local Upload",
               model: analyzeBody.model ?? "gemini-3.5-flash-lite",
+              detectedFormat: analyzeBody.detectedFormat ?? null,
+              formatDiscrepancies: analyzeBody.formatDiscrepancies ?? [],
               durationSeconds,
               ...a,
             },

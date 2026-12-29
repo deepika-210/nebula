@@ -15,6 +15,8 @@ const MIME_BY_EXT: Record<string, string> = {
   ".webm": "audio/webm",
   ".m4a": "audio/mp4",
   ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
   ".flac": "audio/flac",
 };
 

@@ -66,18 +66,23 @@ def validate_audio_extraction(
     missing_reasons: Optional[dict[str, str]] = None,
     required_fields: Optional[list[str]] = None,
     confidence_score: Optional[float] = None,
+    audio_quality: Optional[dict[str, Any]] = None,
+    before_quality: Optional[dict[str, Any]] = None,
+    speakers_info: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Run independent deterministic validation rules on audio extraction output.
 
-    The extraction model NEVER grades itself. Rules check silence, schema/type
-    constraints, required fields, non-negative amounts, arithmetic totals,
-    calendar dates, date ordering, and contact formats.
+    The extraction model NEVER grades itself. Rules check silence, extreme audio
+    conditions (clipping, noise, echo, volume/duration extremes), multi-speaker
+    flags, schema/type constraints, required fields, non-negative amounts,
+    arithmetic totals, calendar dates, date ordering, and contact formats.
     """
     fields = dict(fields or {})
     missing_reasons = dict(missing_reasons or {})
     required_fields = list(required_fields or [])
 
     failed_rules: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
     missing_fields: list[dict[str, str]] = []
 
     text = (transcript or "").strip()
@@ -87,6 +92,124 @@ def validate_audio_extraction(
                 "rule": "AUDIO_NO_SPEECH",
                 "field": "transcript",
                 "message": "No readable speech detected (silent, corrupted, or unintelligible audio).",
+            }
+        )
+
+    # Extreme audio condition checks (use before_quality for raw clipping/echo/duration facts)
+    raw_q = before_quality or audio_quality or {}
+    post_q = audio_quality or before_quality or {}
+
+    if raw_q:
+        duration = float(raw_q.get("duration_seconds", 0.0))
+        is_silent = bool(raw_q.get("is_silent", False))
+        if not is_silent and 0.0 < duration < 0.25:
+            failed_rules.append(
+                {
+                    "rule": "AUDIO_TOO_SHORT",
+                    "field": "audio",
+                    "message": f"Audio duration ({duration:.2f}s) is below minimum 0.25s.",
+                }
+            )
+        elif duration > 600.0:
+            warnings.append(
+                {
+                    "rule": "AUDIO_VERY_LONG",
+                    "field": "audio",
+                    "message": f"Audio duration ({duration:.1f}s) exceeds 10 minutes; review long segments.",
+                }
+            )
+
+        if not is_silent and float(raw_q.get("silence_ratio", 0.0)) >= 0.85:
+            failed_rules.append(
+                {
+                    "rule": "AUDIO_EXCESSIVE_SILENCE",
+                    "field": "audio",
+                    "message": (
+                        f"Audio is {float(raw_q['silence_ratio']) * 100:.0f}% silence "
+                        f"(limit: 85%)."
+                    ),
+                }
+            )
+
+        clip_ratio = float(raw_q.get("clipping_ratio", 0.0))
+        if clip_ratio >= 0.02:
+            failed_rules.append(
+                {
+                    "rule": "AUDIO_SEVERE_CLIPPING",
+                    "field": "audio",
+                    "message": (
+                        f"Severe clipping detected ({clip_ratio * 100:.1f}% samples maxed out); "
+                        "spoken words may be distorted."
+                    ),
+                }
+            )
+        elif clip_ratio >= 0.005:
+            warnings.append(
+                {
+                    "rule": "AUDIO_CLIPPING_WARNING",
+                    "field": "audio",
+                    "message": f"Moderate clipping detected ({clip_ratio * 100:.1f}% samples).",
+                }
+            )
+
+        post_snr = float(post_q.get("estimated_snr_db", 10.0))
+        if not is_silent and post_snr < 3.0:
+            failed_rules.append(
+                {
+                    "rule": "AUDIO_SEVERE_NOISE",
+                    "field": "audio",
+                    "message": f"Severe background noise remains after cleaning (SNR ~{post_snr:.1f} dB).",
+                }
+            )
+
+        if raw_q.get("has_echo"):
+            delay = raw_q.get("echo_delay_ms")
+            delay_txt = f" (~{delay:.0f} ms)" if delay else ""
+            warnings.append(
+                {
+                    "rule": "AUDIO_ECHO_DETECTED",
+                    "field": "audio",
+                    "message": (
+                        f"Echo/reverb detected (score={float(raw_q.get('echo_score', 0.0)):.2f}{delay_txt}); "
+                        "mild tail suppression applied."
+                    ),
+                    "echo_score": float(raw_q.get("echo_score", 0.0)),
+                }
+            )
+
+        if not is_silent and float(raw_q.get("dbfs", -20.0)) < -32.0:
+            warnings.append(
+                {
+                    "rule": "AUDIO_VERY_QUIET",
+                    "field": "audio",
+                    "message": f"Input audio was very quiet ({float(raw_q['dbfs']):.1f} dBFS); gain boost applied.",
+                }
+            )
+
+        if not is_silent and float(raw_q.get("dynamic_range_db", 0.0)) >= 18.0:
+            warnings.append(
+                {
+                    "rule": "AUDIO_EXTREME_VOLUME_SWINGS",
+                    "field": "audio",
+                    "message": (
+                        f"Extreme volume swings ({float(raw_q['dynamic_range_db']):.1f} dB dynamic range); "
+                        "soft compression applied."
+                    ),
+                }
+            )
+
+    if speakers_info and speakers_info.get("multiple_speakers_detected"):
+        risk = speakers_info.get("speaker_overlap_risk", "low")
+        cnt = int(speakers_info.get("estimated_speakers_count", 2))
+        warnings.append(
+            {
+                "rule": "AUDIO_MULTIPLE_SPEAKERS",
+                "field": "speakers",
+                "message": (
+                    f"Estimated {cnt} speakers detected (overlap risk: {risk}). "
+                    "Verify speaker attribution and any cross-speaker entity conflicts."
+                ),
+                "speaker_overlap_risk": risk,
             }
         )
 
@@ -215,6 +338,7 @@ def validate_audio_extraction(
     return {
         "status": status,
         "failed_rules": failed_rules,
+        "warnings": warnings,
         "missing_fields": missing_fields,
         "high_confidence_failure": high_conf_failure,
     }

@@ -22,8 +22,39 @@ class IngestionError(ValueError):
     """Raised when an input file fails ingestion guardrails."""
 
 
+def _sniff_audio_container(header: bytes) -> str | None:
+    """Detect real audio container format from leading magic bytes."""
+    if len(header) >= 12 and header[0:4] in (b"RIFF", b"RF64") and header[8:12] == b"WAVE":
+        return "wav"
+    if len(header) >= 4 and header[0:4] == b"fLaC":
+        return "flac"
+    if len(header) >= 4 and header[0:4] == b"OggS":
+        return "ogg"
+    if len(header) >= 12 and header[4:8] == b"ftyp":
+        return "m4a"
+    if len(header) >= 3 and header[0:3] == b"ID3":
+        return "mp3"
+    if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
+        return "mp3"
+    return None
+
+
 def validate_audio_readable(path: Path) -> dict:
-    """Verify an audio file has readable headers/stream using soundfile with PyAV fallback."""
+    """Verify an audio file has readable headers/stream using soundfile with PyAV fallback.
+
+    Checks WAV, MP3, M4A, FLAC, and OGG container signatures and flags any
+    extension-vs-content mismatch (e.g. a FLAC renamed to .mp3).
+    """
+    ext_fmt = path.suffix.lstrip(".").lower()
+    with path.open("rb") as f:
+        header = f.read(64)
+    sniffed_fmt = _sniff_audio_container(header)
+    mismatch_warning: str | None = None
+    if sniffed_fmt and ext_fmt and sniffed_fmt != ext_fmt:
+        mismatch_warning = (
+            f"Extension mismatch: file is named '.{ext_fmt}' but header matches '{sniffed_fmt}'."
+        )
+
     sf_error: Exception | None = None
     try:
         import soundfile as sf
@@ -31,12 +62,16 @@ def validate_audio_readable(path: Path) -> dict:
         info = sf.info(str(path))
         if info.frames <= 0 or info.samplerate <= 0:
             raise IngestionError(f"Empty or unreadable audio stream blocked: {path}")
-        return {
+        res = {
             "sample_rate": int(info.samplerate),
             "channels": int(info.channels),
             "duration_seconds": round(float(info.duration), 4),
+            "detected_format": sniffed_fmt or ext_fmt,
             "decoder": "soundfile",
         }
+        if mismatch_warning:
+            res["format_mismatch"] = mismatch_warning
+        return res
     except IngestionError:
         raise
     except Exception as exc:
@@ -66,12 +101,16 @@ def validate_audio_readable(path: Path) -> dict:
                 if container.duration is not None
                 else None
             )
-            return {
+            res = {
                 "sample_rate": sr if sr > 0 else None,
                 "channels": channels if channels > 0 else None,
                 "duration_seconds": round(duration, 4) if duration is not None else None,
+                "detected_format": sniffed_fmt or ext_fmt,
                 "decoder": "pyav",
             }
+            if mismatch_warning:
+                res["format_mismatch"] = mismatch_warning
+            return res
     except IngestionError:
         raise
     except Exception as exc:

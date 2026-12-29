@@ -209,6 +209,12 @@ def decide_automation_boundary(
         reasons.append(
             f"Confidence {confidence_score * 100:.1f}% is below threshold {threshold * 100:.0f}%"
         )
+    for w in validation.get("warnings") or []:
+        rule = w.get("rule", "")
+        if rule == "AUDIO_MULTIPLE_SPEAKERS" and w.get("speaker_overlap_risk") in ("medium", "high"):
+            reasons.append(f"Multi-speaker overlap risk ({w.get('speaker_overlap_risk')}) needs review")
+        elif rule == "AUDIO_ECHO_DETECTED" and float(w.get("echo_score", 0.0)) >= 0.65:
+            reasons.append(f"Strong echo detected (score={float(w.get('echo_score', 0.0)):.2f})")
 
     decision = "AUTO_ACCEPT" if not reasons else "NEEDS_HUMAN_REVIEW"
     return {

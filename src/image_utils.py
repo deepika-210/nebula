@@ -20,7 +20,7 @@ IMAGE_EXTENSIONS = {
 }
 HEIC_EXTENSIONS = {".heic", ".heif"}
 PDF_EXTENSIONS = {".pdf"}
-AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a"}
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac", ".ogg"}
 SUPPORTED_DOCUMENT_EXTENSIONS = IMAGE_EXTENSIONS | PDF_EXTENSIONS
 
 # Formats cv2.imencode handles natively while keeping matching extension.

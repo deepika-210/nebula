@@ -19,12 +19,17 @@ from audio_conflicts import (
     detect_audio_conflicts,
     detect_cross_source_conflicts,
 )
+from audio_diarization import detect_multiple_speakers
 from audio_validate import validate_audio_extraction
 from evaluate_wer import normalize, normalize_spoken_digits
 from extract_audio import TranscriptResult, extract_spoken_fields, to_extraction_result
 from image_utils import AUDIO_EXTENSIONS
 from ingest import IngestionError, validate_and_classify, validate_audio_readable
-from preprocess_audio import measure_audio_quality, preprocess_audio_with_metrics
+from preprocess_audio import (
+    diagnose_audio_conditions,
+    measure_audio_quality,
+    preprocess_audio_with_metrics,
+)
 
 
 def _make_sine_wav(
@@ -46,8 +51,60 @@ def _make_sine_wav(
 
 
 class TestAudioFormatsAndIngest(unittest.TestCase):
-    def test_audio_extensions_include_wav_mp3_m4a(self):
-        self.assertTrue({".wav", ".mp3", ".m4a"}.issubset(AUDIO_EXTENSIONS))
+    def test_audio_extensions_include_all_five_formats(self):
+        self.assertTrue({".wav", ".mp3", ".m4a", ".flac", ".ogg"}.issubset(AUDIO_EXTENSIONS))
+
+    def test_all_five_formats_and_extension_mismatch(self):
+        import av
+
+        sr = 16000
+        t = np.linspace(0, 0.8, int(sr * 0.8), endpoint=False)
+        samples = (0.25 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+
+        def encode_via_pyav(path: Path, codec: str, fmt: str | None = None):
+            with av.open(str(path), mode="w", format=fmt) as out_c:
+                stream = out_c.add_stream(codec, rate=sr)
+                stream.layout = "mono"
+                frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="fltp", layout="mono")
+                frame.sample_rate = sr
+                for pkt in stream.encode(frame):
+                    out_c.mux(pkt)
+                for pkt in stream.encode():
+                    out_c.mux(pkt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav_p = _make_sine_wav(tmp_path / "sample.wav", sr=sr, seconds=0.8)
+            flac_p = tmp_path / "sample.flac"
+            sf.write(str(flac_p), samples, sr, format="FLAC")
+            ogg_p = tmp_path / "sample.ogg"
+            sf.write(str(ogg_p), samples, sr, format="OGG", subtype="VORBIS")
+            mp3_p = tmp_path / "sample.mp3"
+            encode_via_pyav(mp3_p, "libmp3lame", fmt="mp3")
+            m4a_p = tmp_path / "sample.m4a"
+            encode_via_pyav(m4a_p, "aac", fmt="ipod")
+
+            for p, expected in [
+                (wav_p, "wav"),
+                (mp3_p, "mp3"),
+                (m4a_p, "m4a"),
+                (flac_p, "flac"),
+                (ogg_p, "ogg"),
+            ]:
+                meta = validate_and_classify(p, verify_audio=True)
+                self.assertEqual(meta["media_type"], "audio")
+                self.assertEqual(meta["input_format"], expected)
+                self.assertEqual(meta["audio_info"]["detected_format"], expected)
+                out, metrics = preprocess_audio_with_metrics(p, output_dir=tmp_path / "out", prop_decrease=None)
+                self.assertTrue(out.is_file())
+                self.assertEqual(metrics["after"]["sample_rate"], 16000)
+
+            # Extension-vs-container mismatch: copy FLAC header/bytes as .mp3
+            renamed = tmp_path / "disguised_flac.mp3"
+            renamed.write_bytes(flac_p.read_bytes())
+            mm = validate_and_classify(renamed, verify_audio=True)
+            self.assertEqual(mm["audio_info"]["detected_format"], "flac")
+            self.assertIn("format_mismatch", mm["audio_info"])
 
     def test_empty_and_corrupt_audio_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -271,6 +328,156 @@ class TestWerNormalization(unittest.TestCase):
         self.assertEqual(normalize("Lay green with g1, now!"), "lay green with g1 now")
         self.assertEqual(normalize_spoken_digits("lay green with g1 now"), "lay green with g one now")
         self.assertEqual(normalize_spoken_digits("been white at m8 soon"), "been white at m eight soon")
+
+
+class TestAudioExtremesAndSpeakers(unittest.TestCase):
+    def _synth_voice(self, sr: int, seconds: float, f0: float, amp: float = 0.25) -> np.ndarray:
+        """Harmonic voice-like signal with distinct fundamental pitch & timbre."""
+        t = np.linspace(0, seconds, int(sr * seconds), endpoint=False)
+        sig = (
+            0.55 * np.sin(2 * np.pi * f0 * t)
+            + 0.25 * np.sin(2 * np.pi * (2 * f0) * t)
+            + 0.12 * np.sin(2 * np.pi * (3 * f0) * t)
+            + 0.08 * np.sin(2 * np.pi * (4 * f0) * t)
+        )
+        # Mild amplitude envelope so it resembles speech syllables
+        env = 0.5 + 0.5 * np.sin(2 * np.pi * 3.0 * t)
+        return (amp * sig * env).astype(np.float32)
+
+    def test_detects_multiple_distinct_speakers_and_keeps_single_speaker(self):
+        sr = 16000
+        sp1 = self._synth_voice(sr, 1.0, f0=125.0)
+        sp2 = self._synth_voice(sr, 1.0, f0=260.0)
+        gap = np.zeros(int(sr * 0.4), dtype=np.float32)
+
+        two_spk = np.concatenate([sp1, gap, sp2])
+        segs = [
+            {"start": 0.0, "end": 1.0, "text": "Hello total is 500", "confidence": 0.9},
+            {"start": 1.4, "end": 2.4, "text": "Actually total is 600", "confidence": 0.9},
+        ]
+        rep_two = detect_multiple_speakers(two_spk, sr, segments=segs)
+        self.assertTrue(rep_two["multiple_speakers_detected"])
+        self.assertGreaterEqual(rep_two["estimated_speakers_count"], 2)
+        self.assertEqual(rep_two["labeled_segments"][0]["speaker"], "Speaker 1")
+        self.assertEqual(rep_two["labeled_segments"][1]["speaker"], "Speaker 2")
+
+        # Same speaker repeated at different volume must stay 1 speaker
+        one_spk = np.concatenate([sp1, gap, sp1 * 0.4])
+        rep_one = detect_multiple_speakers(one_spk, sr, segments=segs)
+        self.assertFalse(rep_one["multiple_speakers_detected"])
+        self.assertEqual(rep_one["estimated_speakers_count"], 1)
+
+    def test_background_noise_and_low_freq_hum_detected_and_mitigated(self):
+        sr = 16000
+        rng = np.random.default_rng(42)
+        speech = self._synth_voice(sr, 1.5, f0=160.0, amp=0.25)
+        hum = (0.18 * np.sin(2 * np.pi * 60.0 * np.linspace(0, 1.5, int(sr * 1.5)))).astype(np.float32)
+        noise = rng.normal(0.0, 0.14, size=speech.size).astype(np.float32)
+        noisy = np.clip(speech + hum + noise, -1.0, 1.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "noisy_hum.wav"
+            sf.write(str(src), noisy, sr)
+            _, m = preprocess_audio_with_metrics(src, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertTrue(
+                "heavy_background_noise" in m["conditions_detected"]
+                or "low_freq_hum_or_rumble" in m["conditions_detected"]
+            )
+            self.assertTrue(any("highpass_filter" in s for s in m["steps_applied"]))
+            self.assertEqual(m["prop_decrease"], 0.80)
+            # Removing the loud 60 Hz hum must sharply reduce low-frequency rumble ratio
+            self.assertLess(m["after"]["low_freq_rumble_ratio"], m["before"]["low_freq_rumble_ratio"])
+            self.assertLess(m["after"]["low_freq_rumble_ratio"], 0.05)
+
+    def test_echo_detected_and_suppressed(self):
+        sr = 16000
+        # Speech bursts with silence between them so 180 ms echo tail is clearly audible
+        burst = self._synth_voice(sr, 0.35, f0=180.0, amp=0.45)
+        gap = np.zeros(int(sr * 0.8), dtype=np.float32)
+        dry = np.concatenate([burst, gap, burst, gap])
+        delay = int(0.180 * sr)
+        echoed = dry.copy()
+        echoed[delay:] += 0.65 * dry[:-delay]
+        echoed[2 * delay :] += 0.30 * dry[: -2 * delay]
+        echoed = np.clip(echoed, -1.0, 1.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "echo.wav"
+            sf.write(str(src), echoed, sr)
+            _, m = preprocess_audio_with_metrics(src, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertTrue(m["before"]["has_echo"])
+            self.assertIn("echo_or_reverb", m["conditions_detected"])
+            self.assertIn("mild_dereverb_tail_attenuation", m["steps_applied"])
+            val = validate_audio_extraction(
+                transcript="testing echo detection",
+                before_quality=m["before"],
+                audio_quality=m["after"],
+            )
+            self.assertIn("AUDIO_ECHO_DETECTED", {w["rule"] for w in val["warnings"]})
+
+    def test_volume_extremes_quiet_clipped_and_swings(self):
+        sr = 16000
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Ultra-quiet recording
+            quiet = self._synth_voice(sr, 1.2, f0=165.0, amp=0.015)
+            q_path = tmp_path / "very_quiet.wav"
+            sf.write(str(q_path), quiet, sr)
+            _, mq = preprocess_audio_with_metrics(q_path, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertIn("very_quiet", mq["conditions_detected"])
+            self.assertGreater(mq["after"]["dbfs"], mq["before"]["dbfs"])
+
+            # 2. Severely clipped / too loud recording
+            clipped = np.clip(self._synth_voice(sr, 1.2, f0=165.0, amp=6.0), -1.0, 1.0)
+            c_path = tmp_path / "clipped.wav"
+            sf.write(str(c_path), clipped, sr)
+            _, mc = preprocess_audio_with_metrics(c_path, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertIn("severe_clipping", mc["conditions_detected"])
+            self.assertLessEqual(mc["after"]["peak"], 0.90)
+            val_c = validate_audio_extraction(
+                transcript="loud clipped speech",
+                before_quality=mc["before"],
+                audio_quality=mc["after"],
+            )
+            self.assertEqual(val_c["status"], "FAILED")
+            self.assertIn("AUDIO_SEVERE_CLIPPING", {r["rule"] for r in val_c["failed_rules"]})
+
+            # 3. Extreme volume swings (quiet word followed by loud shout)
+            swings = np.concatenate([
+                self._synth_voice(sr, 0.8, f0=150.0, amp=0.05),
+                self._synth_voice(sr, 0.5, f0=150.0, amp=0.90),
+                self._synth_voice(sr, 0.8, f0=150.0, amp=0.05),
+            ])
+            s_path = tmp_path / "swings.wav"
+            sf.write(str(s_path), swings, sr)
+            _, ms = preprocess_audio_with_metrics(s_path, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertIn("extreme_volume_swings", ms["conditions_detected"])
+            self.assertIn("soft_dynamic_compression", ms["steps_applied"])
+
+    def test_silence_and_duration_extremes(self):
+        sr = 16000
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Excessive internal silence (long 3.5 s dead-air gap)
+            short_voice = self._synth_voice(sr, 0.5, f0=170.0, amp=0.35)
+            long_gap = np.zeros(int(sr * 3.5), dtype=np.float32)
+            gapped = np.concatenate([short_voice, long_gap, short_voice])
+            g_path = tmp_path / "long_silence.wav"
+            sf.write(str(g_path), gapped, sr)
+            _, mg = preprocess_audio_with_metrics(g_path, output_dir=tmp_path / "out", prop_decrease=None)
+            self.assertIn("excessive_silence", mg["conditions_detected"])
+            self.assertGreater(mg["internal_silence_trimmed_seconds"], 1.5)
+
+            # 2. Ultra-short clip (< 0.25 s)
+            tiny = self._synth_voice(sr, 0.08, f0=200.0, amp=0.3)
+            t_q = measure_audio_quality(tiny, sr)
+            self.assertIn("too_short", diagnose_audio_conditions(t_q))
+            val_t = validate_audio_extraction(transcript="hi", before_quality=t_q, audio_quality=t_q)
+            self.assertIn("AUDIO_TOO_SHORT", {r["rule"] for r in val_t["failed_rules"]})
 
 
 if __name__ == "__main__":

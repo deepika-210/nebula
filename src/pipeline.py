@@ -129,33 +129,40 @@ def run_audio_pipeline(
 ) -> dict[str, Any]:
     from audio_confidence import compute_audio_confidence
     from audio_conflicts import decide_automation_boundary, detect_audio_conflicts
+    from audio_diarization import detect_multiple_speakers
     from audio_validate import validate_audio_extraction
     from extract_audio import to_extraction_result, transcribe_audio
-    from preprocess_audio import preprocess_audio_with_metrics
+    from preprocess_audio import load_audio_mono, preprocess_audio_with_metrics
 
     preprocess_metrics: dict[str, Any] | None = None
     raw_res = None
 
     if do_preprocess:
-        print("[2/3] Preprocessing audio (16kHz mono, denoise, trim silence, normalize)...")
-        prep_kwargs: dict[str, Any] = {}
+        print("[2/3] Diagnosing & adaptively cleaning audio (noise, echo, volume, silence)...")
+        prep_kwargs: dict[str, Any] = {"prop_decrease": None}
         if output_dir is not None:
             prep_kwargs["output_dir"] = output_dir
         target_path, preprocess_metrics = preprocess_audio_with_metrics(file_path, **prep_kwargs)
         b_snr = preprocess_metrics["before"]["estimated_snr_db"]
         a_snr = preprocess_metrics["after"]["estimated_snr_db"]
+        conds = ", ".join(preprocess_metrics["conditions_detected"]) or "clean"
+        print(f"      Conditions: {conds}")
         print(f"      Saved cleaned file to: {target_path} (SNR ~{b_snr:.1f} -> {a_snr:.1f} dB)")
-        print("[3/3] Extracting transcripts & running Week 2 verification (raw vs. cleaned)...")
+        print("[3/3] Extracting transcripts, checking speakers & running Week 2 verification...")
         raw_res = transcribe_audio(file_path)
         clean_res = transcribe_audio(target_path)
     else:
         print("[2/3] Skipping preprocessing (--preprocess false).")
         target_path = file_path
-        print(f"[3/3] Extracting transcript & running Week 2 verification from: {target_path}")
+        print(f"[3/3] Extracting transcript, checking speakers & running Week 2 verification from: {target_path}")
         clean_res = transcribe_audio(target_path)
 
     raw_segs = [s.model_dump() for s in raw_res.segments] if raw_res else None
     clean_segs = [s.model_dump() for s in clean_res.segments]
+
+    # Run lightweight offline multi-speaker detection on the active audio track
+    diar_audio, diar_sr, _ = load_audio_mono(target_path, target_sr=16000)
+    speakers_info = detect_multiple_speakers(diar_audio, diar_sr, segments=clean_segs)
 
     if raw_res is not None:
         conflict_report = detect_audio_conflicts(
@@ -173,6 +180,7 @@ def run_audio_pipeline(
             "conflicts": [],
         }
 
+    before_q = preprocess_metrics["before"] if preprocess_metrics else clean_res.audio_quality
     confidence = compute_audio_confidence(
         speech_confidence=clean_res.confidence,
         audio_quality=clean_res.audio_quality,
@@ -180,6 +188,7 @@ def run_audio_pipeline(
         segments=clean_segs,
         pass_agreement=conflict_report["pass_agreement"],
         field_agreements=conflict_report["field_agreements"],
+        speakers_info=speakers_info,
         is_empty=not clean_res.text.strip(),
     )
 
@@ -189,6 +198,9 @@ def run_audio_pipeline(
         missing_reasons=clean_res.missing_reasons,
         required_fields=required_fields,
         confidence_score=confidence["score"],
+        audio_quality=clean_res.audio_quality,
+        before_quality=before_q,
+        speakers_info=speakers_info,
     )
 
     automation = decide_automation_boundary(
@@ -202,7 +214,7 @@ def run_audio_pipeline(
         "source_file": file_path.name,
         "processed_file": target_path.name,
         "transcript": clean_res.text,
-        "segments": [
+        "segments": speakers_info["labeled_segments"] or [
             {"start": s.start, "end": s.end, "text": s.text, "confidence": s.confidence}
             for s in clean_res.segments
         ],
@@ -216,6 +228,9 @@ def run_audio_pipeline(
         "text": clean_res.text,
         "fields": clean_res.extracted_fields,
         "missing_reasons": clean_res.missing_reasons,
+        "conditions_detected": preprocess_metrics["conditions_detected"] if preprocess_metrics else [],
+        "mitigations_applied": preprocess_metrics["steps_applied"] if preprocess_metrics else [],
+        "speakers": speakers_info,
         "confidence": confidence,
         "validation": validation,
         "conflicts": conflict_report["conflicts"],
@@ -227,6 +242,14 @@ def run_audio_pipeline(
     if not quiet:
         print("\n--- Pipeline Result (Audio — Week 1 + Week 2) ---")
         print(f"File:       {file_path.name} ({clean_res.language})")
+        if preprocess_metrics:
+            print(f"Conditions: {', '.join(preprocess_metrics['conditions_detected']) or 'clean'}")
+            print(f"Applied:    {' -> '.join(preprocess_metrics['steps_applied'])}")
+        print(
+            f"Speakers:   ~{speakers_info['estimated_speakers_count']} "
+            f"(multiple={speakers_info['multiple_speakers_detected']}, "
+            f"overlap_risk={speakers_info['speaker_overlap_risk']})"
+        )
         print(f"Transcript: {clean_res.text or '(no speech detected)'}")
         print(
             f"Confidence: {confidence['score_pct']:.1f}% "
@@ -238,7 +261,10 @@ def run_audio_pipeline(
         print(f"Validation: {validation['status']} (high_conf_failure={validation['high_confidence_failure']})")
         if validation["failed_rules"]:
             for rule in validation["failed_rules"]:
-                print(f"  - [{rule['rule']}] {rule['message']}")
+                print(f"  - [FAIL {rule['rule']}] {rule['message']}")
+        if validation["warnings"]:
+            for w in validation["warnings"]:
+                print(f"  - [WARN {w['rule']}] {w['message']}")
         print(f"Conflicts:  {len(conflict_report['conflicts'])}")
         for c in conflict_report["conflicts"]:
             print(f"  - [{c['type']}] {c['explanation']}")
@@ -331,7 +357,7 @@ def main() -> None:
         "--input",
         required=True,
         help=(
-            "Path to the input file (.wav/.mp3/.m4a for audio; "
+            "Path to the input file (.wav/.mp3/.m4a/.flac/.ogg for audio; "
             ".jpg/.jpeg/.png/.webp/.heic/.heif/.bmp/.tif/.tiff for images; "
             ".pdf for scanned or text-based PDFs)"
         ),

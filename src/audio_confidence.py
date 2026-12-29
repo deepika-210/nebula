@@ -37,21 +37,40 @@ def score_input_quality(audio_quality: Optional[dict[str, Any]]) -> dict[str, An
     snr_db = float(audio_quality.get("estimated_snr_db", 0.0))
     clipping_ratio = float(audio_quality.get("clipping_ratio", 0.0))
     silence_ratio = float(audio_quality.get("silence_ratio", 0.0))
+    has_echo = bool(audio_quality.get("has_echo", False))
+    echo_score = float(audio_quality.get("echo_score", 0.0))
+    dbfs = float(audio_quality.get("dbfs", -20.0))
+    duration = float(audio_quality.get("duration_seconds", 1.0))
 
     # Map estimated SNR cleanly: 0 dB -> 0.2, 20 dB+ -> 1.0
     snr_score = _clamp01(0.2 + 0.8 * (snr_db / 20.0))
-    clip_penalty = min(0.4, clipping_ratio * 10.0)
-    # Only penalize excessive dead air above 75%
-    silence_penalty = max(0.0, (silence_ratio - 0.75) * 0.8)
+    clip_penalty = min(0.45, clipping_ratio * 10.0)
+    # Only penalize excessive dead air above 70%
+    silence_penalty = max(0.0, (silence_ratio - 0.70) * 0.8)
+    echo_penalty = min(0.25, echo_score * 0.30) if has_echo else 0.0
+    quiet_penalty = min(0.20, max(0.0, (-32.0 - dbfs) * 0.01)) if dbfs < -32.0 else 0.0
+    short_penalty = 0.25 if 0.0 < duration < 0.25 else 0.0
 
-    score = _clamp01(snr_score - clip_penalty - silence_penalty)
+    score = _clamp01(
+        snr_score - clip_penalty - silence_penalty - echo_penalty - quiet_penalty - short_penalty
+    )
     notes: list[str] = []
     if snr_db < 8.0:
         notes.append(f"Low estimated SNR ({snr_db:.1f} dB)")
-    if clipping_ratio > 0.01:
+    if clipping_ratio >= 0.005:
         notes.append(f"Clipping detected ({clipping_ratio * 100:.1f}% samples)")
-    if silence_ratio > 0.75:
+    if has_echo:
+        delay = audio_quality.get("echo_delay_ms")
+        delay_txt = f" (~{delay:.0f} ms)" if delay else ""
+        notes.append(f"Echo/reverb detected (score={echo_score:.2f}{delay_txt})")
+    if dbfs < -32.0:
+        notes.append(f"Very quiet recording ({dbfs:.1f} dBFS)")
+    elif dbfs > -8.0:
+        notes.append(f"Very loud recording ({dbfs:.1f} dBFS)")
+    if silence_ratio >= 0.70:
         notes.append(f"High silence ratio ({silence_ratio * 100:.0f}%)")
+    if 0.0 < duration < 0.25:
+        notes.append(f"Ultra-short clip ({duration:.2f}s)")
     if not notes:
         notes.append(f"Healthy signal quality (SNR ~{snr_db:.1f} dB)")
 
@@ -111,6 +130,7 @@ def compute_audio_confidence(
     segments: Optional[list[dict[str, Any]]] = None,
     pass_agreement: float = 1.0,
     field_agreements: Optional[dict[str, float]] = None,
+    speakers_info: Optional[dict[str, Any]] = None,
     is_empty: bool = False,
 ) -> dict[str, Any]:
     """Compute documented overall and per-field confidence scores.
@@ -144,6 +164,16 @@ def compute_audio_confidence(
     quality_info = score_input_quality(audio_quality)
     quality_sig = _clamp01(quality_info["score"])
     agreement_sig = _clamp01(pass_agreement)
+
+    quality_notes = list(quality_info["notes"])
+    if speakers_info and speakers_info.get("multiple_speakers_detected"):
+        risk = speakers_info.get("speaker_overlap_risk", "low")
+        cnt = speakers_info.get("estimated_speakers_count", 2)
+        quality_notes.append(f"Multiple speakers estimated (~{cnt}, overlap risk: {risk})")
+        if risk == "high":
+            speech_sig = _clamp01(speech_sig * 0.85)
+        elif risk == "medium":
+            speech_sig = _clamp01(speech_sig * 0.93)
 
     populated = [(k, v) for k, v in fields.items() if v is not None]
     if populated:
@@ -190,7 +220,7 @@ def compute_audio_confidence(
             "input_quality": round(quality_sig, 4),
             "pass_agreement": round(agreement_sig, 4),
         },
-        "quality_notes": quality_info["notes"],
+        "quality_notes": quality_notes,
         "per_field": per_field,
         "uncertain_fields": uncertain_fields,
     }
