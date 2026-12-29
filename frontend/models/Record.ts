@@ -37,6 +37,8 @@ export interface IRecordDocument extends Document {
   originalImageUrl: string | null;
   enhancedImageUrl: string | null;
   enhancedBy: "nano_banana" | "opencv_scan" | "canvas" | null;
+  originalPdfData?: Buffer | null;
+  hasOriginalPdf?: boolean;
   audioUrl: string | null;
   durationSeconds: number | null;
   transcript: string | null;
@@ -143,6 +145,8 @@ const RecordSchema = new Schema<IRecordDocument>(
       enum: ["nano_banana", "opencv_scan", "canvas", null],
       default: null,
     },
+    originalPdfData: { type: Buffer, default: null, select: false },
+    hasOriginalPdf: { type: Boolean, default: false },
     audioUrl: { type: String, default: null },
     durationSeconds: { type: Number, default: null },
     transcript: { type: String, default: null },
@@ -212,6 +216,7 @@ export function serializeRecord(doc: Record<string, unknown>): DbRecord {
     originalImageUrl: (doc.originalImageUrl as string | null) ?? null,
     enhancedImageUrl: (doc.enhancedImageUrl as string | null) ?? null,
     enhancedBy: (doc.enhancedBy as DbRecord["enhancedBy"]) ?? null,
+    hasOriginalPdf: Boolean(doc.hasOriginalPdf),
     audioUrl: (doc.audioUrl as string | null) ?? null,
     durationSeconds:
       typeof doc.durationSeconds === "number" ? doc.durationSeconds : null,

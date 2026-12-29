@@ -64,6 +64,7 @@ export interface DbRecord {
   originalImageUrl: string | null;
   enhancedImageUrl: string | null;
   enhancedBy?: "nano_banana" | "opencv_scan" | "canvas" | null;
+  hasOriginalPdf?: boolean;
   audioUrl?: string | null;
   durationSeconds?: number | null;
   transcript?: string | null;

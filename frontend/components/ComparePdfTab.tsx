@@ -37,8 +37,10 @@ import {
   enhancePdfPageImage,
   isScannedOrBlurryPdf,
   renderAndEnhancePdfPage,
+  renderPdfPageToImage,
   type EnhancedPdfPageResult,
 } from "@/lib/pdfPageRenderer";
+import { getPdfBlob, savePdfBlob } from "@/lib/pdfBlobStore";
 import { useUploadedFiles } from "./UploadedFilesProvider";
 import { PdfPipelineFlowchart } from "./PdfPipelineFlowchart";
 import {
@@ -177,9 +179,20 @@ export function ComparePdfTab({
   const persistedOriginalUrl = record.originalImageUrl || null;
   const persistedEnhancedUrl = record.enhancedImageUrl || null;
 
-  const [beforeViewMode, setBeforeViewMode] = useState<"lines" | "raw">(
-    isScannedPdf && Boolean(persistedOriginalUrl) ? "raw" : "lines"
+  const [beforeViewMode, setBeforeViewMode] = useState<"lines" | "raw">("raw");
+  const [serverPdfAttachedForId, setServerPdfAttachedForId] = useState<
+    string | null
+  >(null);
+  const hasStoredServerPdf = Boolean(
+    record.hasOriginalPdf || serverPdfAttachedForId === record.id
   );
+  const [indexedDbPdfUrl, setIndexedDbPdfUrl] = useState<string | null>(null);
+  const [attachingPdf, setAttachingPdf] = useState(false);
+  const [attachPdfError, setAttachPdfError] = useState<string | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [useCanvasFallback, setUseCanvasFallback] = useState(false);
+  const [fallbackPageUrl, setFallbackPageUrl] = useState<string | null>(null);
+  const [fallbackPageCount, setFallbackPageCount] = useState<number>(1);
   const [afterPreviewMode, setAfterPreviewMode] = useState<"clear" | "scan">(
     "clear"
   );
@@ -208,19 +221,88 @@ export function ComparePdfTab({
   );
   const [pointer, setPointer] = useState<PointerGeom | null>(null);
 
-  // Clean up object URL on unmount or replace
+  // Clean up object URLs on unmount or replace
   useEffect(() => {
     return () => {
       if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
     };
   }, [localPdfUrl]);
 
+  useEffect(() => {
+    return () => {
+      if (indexedDbPdfUrl) URL.revokeObjectURL(indexedDbPdfUrl);
+    };
+  }, [indexedDbPdfUrl]);
+
+  // Detect mobile viewport so we can gracefully fall back to pdf.js canvas rendering
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  // Load raw PDF blob from browser IndexedDB fallback keyed by record.id
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    async function loadFromIdb() {
+      const blob = await getPdfBlob(record.id);
+      if (!active || !blob) return;
+      createdUrl = URL.createObjectURL(blob);
+      setIndexedDbPdfUrl(createdUrl);
+    }
+
+    void loadFromIdb();
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [record.id]);
+
+  const serverPdfUrl = hasStoredServerPdf
+    ? `/api/records/${encodeURIComponent(record.id)}/file`
+    : null;
   const sessionPreview = getPreview(record.fileName);
   const availableRawPdfUrl =
     localPdfUrl ||
+    indexedDbPdfUrl ||
+    serverPdfUrl ||
     (sessionPreview?.mimeType === "application/pdf"
       ? sessionPreview.dataUrl
       : null);
+
+  // Render crisp pdf.js canvas fallback when on mobile or when user switches to Canvas Preview
+  useEffect(() => {
+    if (!availableRawPdfUrl || (!isMobileViewport && !useCanvasFallback)) {
+      return;
+    }
+    let active = true;
+
+    async function renderFallbackPage() {
+      try {
+        const rendered = await renderPdfPageToImage(
+          availableRawPdfUrl!,
+          visualPage,
+          { maxEdge: 1400, mimeType: "image/png" }
+        );
+        if (active) {
+          setFallbackPageUrl(rendered.dataUrl);
+          setFallbackPageCount(rendered.pageCount);
+        }
+      } catch {
+        // Keep persisted original image fallback if available
+      }
+    }
+
+    void renderFallbackPage();
+    return () => {
+      active = false;
+    };
+  }, [availableRawPdfUrl, isMobileViewport, useCanvasFallback, visualPage]);
 
   // Automatically enhance persisted originalImageUrl if enhancedImageUrl wasn't saved yet
   useEffect(() => {
@@ -297,7 +379,6 @@ export function ComparePdfTab({
     (persistedEnhancedUrl ? record.enhancedBy : null) ??
     autoEnhancedMethod ??
     "canvas";
-  const hasBeforeVisual = Boolean(originalScanSrc || availableRawPdfUrl);
 
   const extracted = useMemo(
     () => (record.extractedJson ?? {}) as Record<string, unknown>,
@@ -515,15 +596,31 @@ export function ComparePdfTab({
     if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
     setLocalPdfUrl(URL.createObjectURL(file));
 
+    // Persist raw PDF bytes to server + IndexedDB in parallel with analysis
+    const pdfForm = new FormData();
+    pdfForm.append("file", file);
+    const persistPdfPromise = Promise.allSettled([
+      fetch(`/api/records/${encodeURIComponent(record.id)}/file`, {
+        method: "PUT",
+        body: pdfForm,
+      }).then((r) => {
+        if (r.ok) setServerPdfAttachedForId(record.id);
+      }),
+      savePdfBlob(record.id, file),
+    ]);
+
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("recordId", record.id);
 
-      const res = await fetch("/api/analyze-pdf", {
-        method: "POST",
-        body: formData,
-      });
+      const [res] = await Promise.all([
+        fetch("/api/analyze-pdf", {
+          method: "POST",
+          body: formData,
+        }),
+        persistPdfPromise,
+      ]);
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         record?: DbRecord | null;
@@ -561,17 +658,49 @@ export function ComparePdfTab({
     if (file) void runLivePdfAnalysis(file);
   };
 
-  const handleLoadVisualPdf = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleLoadVisualPdf = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
-      const url = URL.createObjectURL(file);
-      setLocalPdfUrl(url);
-      setVisualPage(1);
-      setVisualError(null);
-      setBeforeViewMode("raw");
-    }
     event.target.value = "";
+    if (!file) return;
+
+    setAttachingPdf(true);
+    setAttachPdfError(null);
+    if (localPdfUrl) URL.revokeObjectURL(localPdfUrl);
+    const url = URL.createObjectURL(file);
+    setLocalPdfUrl(url);
+    setVisualPage(1);
+    setVisualError(null);
+    setBeforeViewMode("raw");
+
+    try {
+      await savePdfBlob(record.id, file);
+      const pdfForm = new FormData();
+      pdfForm.append("file", file);
+      const res = await fetch(
+        `/api/records/${encodeURIComponent(record.id)}/file`,
+        {
+          method: "PUT",
+          body: pdfForm,
+        }
+      );
+      if (res.ok) {
+        setServerPdfAttachedForId(record.id);
+        if (onRecordUpdated) {
+          onRecordUpdated({ ...record, hasOriginalPdf: true });
+        }
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setAttachPdfError(
+          body.error || "PDF loaded locally for this session (could not save to server)."
+        );
+      }
+    } catch {
+      setAttachPdfError(
+        "PDF loaded locally for this session (server upload failed)."
+      );
+    } finally {
+      setAttachingPdf(false);
+    }
   };
 
   // Dynamic financial summary rows (zero hardcoded/empty entries)
@@ -908,16 +1037,16 @@ export function ComparePdfTab({
       )}
 
       {/* =================================================================== */}
-      {/* SECTION 1: BEFORE — RAW DOCUMENT (LINE-BY-LINE VIEW)                */}
+      {/* SECTION 1: BEFORE — RAW DOCUMENT (EMBEDDED PDF BY DEFAULT)          */}
       {/* =================================================================== */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-bold tracking-tight text-cyan-600 md:text-2xl dark:text-cyan-400">
-            BEFORE: RAW DOCUMENT (LINE-BY-LINE VIEW)
+            BEFORE: RAW DOCUMENT
           </h2>
 
           <div className="flex flex-wrap items-center gap-2">
-            {lockedIssueIdx !== null && (
+            {lockedIssueIdx !== null && beforeViewMode === "lines" && (
               <button
                 type="button"
                 onClick={() => setLockedIssueIdx(null)}
@@ -926,31 +1055,38 @@ export function ComparePdfTab({
                 Clear pinpoint
               </button>
             )}
-            {hasBeforeVisual && (
-              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setBeforeViewMode("raw")}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
-                    beforeViewMode === "raw"
-                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  Original Scan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBeforeViewMode("lines")}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
-                    beforeViewMode === "lines"
-                      ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
-                      : "text-slate-600 dark:text-slate-300"
-                  }`}
-                >
-                  Line-by-Line Text
-                </button>
-              </div>
+            <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setBeforeViewMode("raw")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                  beforeViewMode === "raw"
+                    ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                Original PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setBeforeViewMode("lines")}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold ${
+                  beforeViewMode === "lines"
+                    ? "bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-400"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                Line-by-Line Text
+              </button>
+            </div>
+            {availableRawPdfUrl && beforeViewMode === "raw" && !isMobileViewport && (
+              <button
+                type="button"
+                onClick={() => setUseCanvasFallback((prev) => !prev)}
+                className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                {useCanvasFallback ? "PDF Viewer" : "Canvas Preview"}
+              </button>
             )}
             {availableRawPdfUrl && (
               <a
@@ -967,61 +1103,116 @@ export function ComparePdfTab({
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm dark:border-slate-700/80 dark:bg-slate-900/60">
-          {beforeViewMode === "raw" && hasBeforeVisual ? (
-            originalScanSrc ? (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-800">
-                    Original PDF Scan &middot; Page{" "}
-                    {visualResult?.pageNumber ?? 1}
-                    {visualResult && visualResult.pageCount > 1
-                      ? ` of ${visualResult.pageCount}`
-                      : ""}
-                  </span>
-                  {visualResult && visualResult.pageCount > 1 && (
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={visualPage <= 1 || visualLoading}
-                        onClick={() => setVisualPage((p) => Math.max(1, p - 1))}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                        Prev
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          visualPage >= visualResult.pageCount || visualLoading
-                        }
-                        onClick={() =>
-                          setVisualPage((p) =>
-                            Math.min(visualResult.pageCount, p + 1)
-                          )
-                        }
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        Next
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
+          {beforeViewMode === "raw" ? (
+            availableRawPdfUrl ? (
+              isMobileViewport || useCanvasFallback ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-50 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-800">
+                      Original PDF &middot; Page {visualPage}
+                      {fallbackPageCount > 1 ? ` of ${fallbackPageCount}` : ""}
+                    </span>
+                    {fallbackPageCount > 1 && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={visualPage <= 1}
+                          onClick={() => setVisualPage((p) => Math.max(1, p - 1))}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          Prev
+                        </button>
+                        <button
+                          type="button"
+                          disabled={visualPage >= fallbackPageCount}
+                          onClick={() =>
+                            setVisualPage((p) =>
+                              Math.min(fallbackPageCount, p + 1)
+                            )
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          Next
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {fallbackPageUrl || originalScanSrc ? (
+                    <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={fallbackPageUrl || originalScanSrc!}
+                        alt={`Original PDF page ${visualPage}`}
+                        className="max-h-[600px] w-auto rounded-lg object-contain shadow-sm"
+                      />
                     </div>
+                  ) : (
+                    <iframe
+                      src={`${availableRawPdfUrl}#toolbar=1&view=FitH`}
+                      title={record.fileName}
+                      className="min-h-[600px] w-full rounded-xl border border-slate-200 bg-white"
+                    />
                   )}
                 </div>
-                <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={originalScanSrc}
-                    alt={`Original PDF page ${visualResult?.pageNumber ?? 1}`}
-                    className="max-h-[540px] w-auto rounded-lg object-contain shadow-sm"
-                  />
-                </div>
-              </div>
+              ) : (
+                <iframe
+                  src={`${availableRawPdfUrl}#toolbar=1&view=FitH`}
+                  title={record.fileName}
+                  className="min-h-[600px] w-full rounded-xl border border-slate-200 bg-white"
+                />
+              )
             ) : (
-              <iframe
-                src={availableRawPdfUrl!}
-                title={record.fileName}
-                className="h-[520px] w-full rounded-xl border border-slate-200 bg-white"
-              />
+              /* Graceful fallback for older records uploaded before raw PDF persistence */
+              <div className="space-y-4">
+                <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-cyan-300/80 bg-cyan-50/40 px-6 py-7 text-center dark:border-cyan-500/30 dark:bg-cyan-950/15">
+                  <FileText className="h-7 w-7 text-cyan-600 dark:text-cyan-400" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-slate-900 dark:text-white">
+                      Original PDF not yet attached for this older record
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Attach <strong>{record.fileName}</strong> once to embed
+                      the real PDF viewer permanently here.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={attachingPdf}
+                    onClick={() => visualInputRef.current?.click()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-cyan-700 disabled:opacity-60"
+                  >
+                    {attachingPdf ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Attaching PDF...
+                      </>
+                    ) : (
+                      <>
+                        <FileUp className="h-3.5 w-3.5" />
+                        Attach Original PDF to Preview
+                      </>
+                    )}
+                  </button>
+                  {attachPdfError && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      {attachPdfError}
+                    </p>
+                  )}
+                </div>
+
+                {originalScanSrc && (
+                  <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={originalScanSrc}
+                      alt={`Saved page snapshot for ${record.fileName}`}
+                      className="max-h-[520px] w-auto rounded-lg object-contain shadow-sm"
+                    />
+                  </div>
+                )}
+              </div>
             )
           ) : rawLines.length > 0 ? (
             <div

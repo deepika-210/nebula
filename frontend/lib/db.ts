@@ -41,10 +41,12 @@ export async function readAllRecords(options?: {
 }): Promise<DbRecord[]> {
   await connectToDatabase();
   const query = RecordModel.find({}).sort({ createdAt: -1 });
-  // Exclude large base64 data URLs from list responses so /api/records stays tiny and fast.
-  // Individual record lookups (getRecordById) still return full media for /compare.
+  // Exclude large base64 data URLs and raw PDF binaries from list responses so /api/records stays tiny and fast.
+  // Individual record lookups (getRecordById) still return full media URLs for /compare (binary PDF served via /api/records/[id]/file).
   if (!options?.includeMedia) {
-    query.select("-originalImageUrl -enhancedImageUrl -audioUrl");
+    query.select("-originalImageUrl -enhancedImageUrl -audioUrl -originalPdfData");
+  } else {
+    query.select("-originalPdfData");
   }
   const docs = await query.lean<Record<string, unknown>[]>();
   return docs.map((doc) => serializeRecord(doc));
@@ -210,8 +212,53 @@ export async function createRecord(input: CreateRecordInput): Promise<DbRecord> 
 
 export async function getRecordById(id: string): Promise<DbRecord | null> {
   await connectToDatabase();
-  const doc = await RecordModel.findOne({ id }).lean<Record<string, unknown> | null>();
+  const doc = await RecordModel.findOne({ id })
+    .select("-originalPdfData")
+    .lean<Record<string, unknown> | null>();
   return doc ? serializeRecord(doc) : null;
+}
+
+// Keep raw PDF binaries stored inline in MongoDB safely beneath the 16 MB BSON limit
+export const MAX_STORED_PDF_BYTES = 10 * 1024 * 1024;
+
+export async function saveRecordPdfById(
+  id: string,
+  pdfBuffer: Buffer
+): Promise<boolean> {
+  if (!pdfBuffer || pdfBuffer.length === 0 || pdfBuffer.length > MAX_STORED_PDF_BYTES) {
+    return false;
+  }
+  await connectToDatabase();
+  const updated = await RecordModel.findOneAndUpdate(
+    { id },
+    { $set: { originalPdfData: pdfBuffer, hasOriginalPdf: true } },
+    { new: false }
+  ).select("_id");
+  return Boolean(updated);
+}
+
+export async function getRecordPdfById(
+  id: string
+): Promise<{ fileName: string; data: Buffer } | null> {
+  await connectToDatabase();
+  const doc = await RecordModel.findOne({ id })
+    .select("fileName originalPdfData")
+    .lean<{ fileName?: string; originalPdfData?: Buffer | { buffer?: Buffer } | null } | null>();
+
+  if (!doc || !doc.originalPdfData) return null;
+
+  const raw = doc.originalPdfData;
+  const buffer = Buffer.isBuffer(raw)
+    ? raw
+    : raw && typeof raw === "object" && Buffer.isBuffer(raw.buffer)
+      ? raw.buffer
+      : null;
+
+  if (!buffer || buffer.length === 0) return null;
+  return {
+    fileName: doc.fileName || "document.pdf",
+    data: buffer,
+  };
 }
 
 export async function updateRecordById(

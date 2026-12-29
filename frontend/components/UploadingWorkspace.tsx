@@ -71,6 +71,7 @@ import {
   enhancePdfPageImage,
   renderPdfPageToImage,
 } from "@/lib/pdfPageRenderer";
+import { deletePdfBlob, savePdfBlob } from "@/lib/pdfBlobStore";
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -636,6 +637,18 @@ export function UploadingWorkspace() {
 
         removeJob(jobId);
         if (saved) {
+          // Persist the exact original PDF bytes to MongoDB (/api/records/[id]/file) and IndexedDB fallback
+          if (!isFileGuardrailFailure) {
+            const pdfForm = new FormData();
+            pdfForm.append("file", file);
+            await Promise.allSettled([
+              fetch(`/api/records/${encodeURIComponent(saved.id)}/file`, {
+                method: "PUT",
+                body: pdfForm,
+              }),
+              savePdfBlob(saved.id, file),
+            ]);
+          }
           if (isFileGuardrailFailure) {
             pushToast(
               "error",
@@ -1511,6 +1524,7 @@ export function UploadingWorkspace() {
       if (!res.ok) throw new Error("Failed to delete record.");
       const data = (await res.json()) as { kpis?: WorkspaceKpis };
       removePreview(record.fileName);
+      void deletePdfBlob(record.id);
       setRecords((prev) => prev.filter((item) => item.id !== record.id));
       setSelectedIds((prev) => prev.filter((id) => id !== record.id));
       if (data.kpis) setKpis(data.kpis);
