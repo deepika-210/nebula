@@ -20,6 +20,11 @@ Buddy-check template for verifying deterministic validation, confidence separati
 | 14 | Gemini 503 Resilience | Primary Gemini model returns HTTP `503 UNAVAILABLE` | `geminiClient.ts` retries twice (1.5s, 3s) and falls back cleanly to `gemini-2.5-flash` / `gemini-2.0-flash` | _Pending_ | ⬜ | |
 | 15 | Dynamic Records API | `GET /api/records` after saving/deleting a record | Clean JSON `{ records, kpis, counts }` with `Cache-Control: no-store` header | _Pending_ | ⬜ | |
 | 16 | Build & Lint | `npm --prefix frontend run lint` & `npm --prefix frontend run build` | Both exit code `0` with zero errors | _Pending_ | ⬜ | |
+| 17 | Audio Ingest Guardrails | Empty `0`-byte `.wav`, fake `.wav`/`.m4a`, `.txt` via `src/ingest.py` | Blocked cleanly with `IngestionError` (no crash); valid `.wav`/`.mp3`/`.m4a` accepted | _Pending_ | ⬜ | Audio track (Member B) |
+| 18 | Audio High-Conf Math Fail | Clear speech: `"subtotal 500, tax 50, total 600"` | High confidence (`>0.80`) AND `validation.status: "FAILED"` (`MATH_SUBTOTAL_TAX_TOTAL`, `high_confidence_failure: true`) | _Pending_ | ⬜ | Audio track (Member B) |
+| 19 | Audio Silent Input | Silent `.wav` (all zeros) | `text: ""`, `confidence: 0.0`, `validation.status: "FAILED"` (`AUDIO_NO_SPEECH`), zero hallucinated text | _Pending_ | ⬜ | Audio track (Member B) |
+| 20 | Audio Two-Pass Conflict | Raw says `order_id: 2026-A14`, cleaned says `2026-A74` | `conflicts[]` preserves both `value_a` & `value_b` with evidence; `automation_boundary.decision: "NEEDS_HUMAN_REVIEW"` | _Pending_ | ⬜ | Audio track (Member B) |
+| 21 | Audio Unit Tests | `python tests/test_audio.py` | All tests pass (`OK`) covering formats, preprocessing, confidence, validation, conflicts, and WER normalization | _Pending_ | ⬜ | Audio track (Member B) |
 
 ## Sign-off
 
