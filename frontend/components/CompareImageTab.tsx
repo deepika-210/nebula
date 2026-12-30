@@ -51,38 +51,45 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     dataUrl: string;
     method: "opencv_scan" | "canvas";
   } | null>(null);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [isScanning, setIsScanning] = useState(
+    () => Boolean(record.originalImageUrl) && !hasSavedAiOrScan
+  );
   const [dataView, setDataView] = useState<"structured" | "json">("structured");
   const [copied, setCopied] = useState(false);
 
   const sourceUrl = record.originalImageUrl;
 
   // Automatically run fast non-blocking client-side canvas enhancement
-  // when no saved enhanced image exists yet.
+  // with a strict 1800ms Promise.race timeout and unconditional finally clear.
   useEffect(() => {
-    if (!sourceUrl || hasSavedAiOrScan) return;
+    if (!sourceUrl || hasSavedAiOrScan) {
+      return;
+    }
     let cancelled = false;
+    let timeoutId: number | undefined;
 
-    // Safety timeout so the UI can never stay stuck on a spinner
-    const fallbackTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        setFailedSource(sourceUrl);
-      }
-    }, 6000);
+    const runScan = async () => {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(() => {
+            reject(new Error("Receipt scan exceeded 1800ms timeout"));
+          }, 1800);
+        });
 
-    scanDocumentImage(sourceUrl)
-      .then((res) => {
+        const res = await Promise.race([
+          scanDocumentImage(sourceUrl),
+          timeoutPromise,
+        ]);
+
         if (cancelled) return;
-        window.clearTimeout(fallbackTimer);
         setScannedResult({
           source: sourceUrl,
           dataUrl: res.dataUrl,
           method: res.method,
         });
-        setFailedSource(null);
 
-        // Silently persist the enhanced output to MongoDB so refresh is instant
-        if (!persistedScanRef.current) {
+        // Silently persist enhanced output to MongoDB when it differs from raw source
+        if (!persistedScanRef.current && res.dataUrl !== sourceUrl) {
           persistedScanRef.current = true;
           void fetch(`/api/records/${encodeURIComponent(record.id)}`, {
             method: "PATCH",
@@ -93,17 +100,28 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
             }),
           }).catch(() => {});
         }
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) {
-          window.clearTimeout(fallbackTimer);
-          setFailedSource(sourceUrl);
+          // Graceful immediate fallback to original image — never hang spinner
+          setScannedResult({
+            source: sourceUrl,
+            dataUrl: sourceUrl,
+            method: "canvas",
+          });
         }
-      });
+      } finally {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+        if (!cancelled) {
+          setIsScanning(false);
+        }
+      }
+    };
+
+    void runScan();
 
     return () => {
       cancelled = true;
-      window.clearTimeout(fallbackTimer);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
   }, [sourceUrl, hasSavedAiOrScan, record.id]);
 
@@ -112,12 +130,6 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     : scannedResult?.source === sourceUrl
       ? scannedResult.dataUrl
       : null;
-
-  const isScanning =
-    !hasSavedAiOrScan &&
-    Boolean(sourceUrl) &&
-    !activeEnhancedUrl &&
-    failedSource !== sourceUrl;
 
   const isNanoBanana =
     record.enhancedBy === "nano_banana" && Boolean(record.enhancedImageUrl);

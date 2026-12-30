@@ -14,6 +14,92 @@ export interface CompressedUploadImage {
   height: number;
 }
 
+function normalizeImageDataUrl(src: string): string {
+  // Browsers decode image/jfif and image/pjpeg identically to image/jpeg when normalized
+  return src
+    .replace(/^data:image\/jfif(?=;|,)/i, "data:image/jpeg")
+    .replace(/^data:image\/pjpeg(?=;|,)/i, "data:image/jpeg");
+}
+
+interface DecodedImage {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  close: () => void;
+}
+
+/**
+ * Decodes .jfif, .jpg, .jpeg, .png, and .webp reliably via createImageBitmap
+ * with an HTMLImageElement fallback. Frees ImageBitmap memory in close().
+ */
+async function decodeImageSource(rawSrc: string): Promise<DecodedImage> {
+  const src = normalizeImageDataUrl(rawSrc);
+
+  if (typeof window !== "undefined" && typeof window.createImageBitmap === "function") {
+    try {
+      let blob: Blob | null = null;
+      if (src.startsWith("data:") || src.startsWith("blob:")) {
+        const res = await fetch(src);
+        if (res.ok) blob = await res.blob();
+      }
+      if (blob) {
+        const mime =
+          blob.type === "image/jfif" || blob.type === "image/pjpeg" || !blob.type
+            ? "image/jpeg"
+            : blob.type;
+        const normalizedBlob = blob.type === mime ? blob : new Blob([blob], { type: mime });
+        const bitmap = await window.createImageBitmap(normalizedBlob);
+        return {
+          source: bitmap,
+          width: Math.max(1, bitmap.width),
+          height: Math.max(1, bitmap.height),
+          close: () => bitmap.close(),
+        };
+      }
+    } catch {
+      // Fall through cleanly to HTMLImageElement
+    }
+  }
+
+  const img = await loadImage(src);
+  return {
+    source: img,
+    width: Math.max(1, img.naturalWidth || 1),
+    height: Math.max(1, img.naturalHeight || 1),
+    close: () => {},
+  };
+}
+
+/**
+ * Lightweight instant HTML5 <canvas> enhancement fallback (max 1000px).
+ * Uses native canvas filters so blurry/crumpled/.jfif receipts never block the main thread.
+ */
+export async function fastCanvasEnhance(rawSrc: string): Promise<string> {
+  const decoded = await decodeImageSource(rawSrc);
+  try {
+    const maxDim = 1000;
+    const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    if ("filter" in ctx) {
+      ctx.filter = "contrast(1.2) brightness(1.06) saturate(0.9)";
+    }
+    ctx.drawImage(decoded.source, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  } finally {
+    decoded.close();
+  }
+}
+
 /**
  * Compresses and resizes an uploaded image client-side so the longest edge
  * is at most `maxEdge` px (default 1600px) at JPEG quality `quality` (0.85).
@@ -24,15 +110,21 @@ export async function compressImageForUpload(
   maxEdge = 1600,
   quality = 0.85
 ): Promise<CompressedUploadImage> {
-  const objectUrl = URL.createObjectURL(file);
+  const isJfif =
+    file.name.toLowerCase().endsWith(".jfif") ||
+    file.type === "image/jfif" ||
+    file.type === "image/pjpeg";
+  const normalizedFile = isJfif ? new File([file], file.name, { type: "image/jpeg" }) : file;
+  const objectUrl = URL.createObjectURL(normalizedFile);
+  let decoded: DecodedImage | null = null;
   try {
-    const img = await loadImage(objectUrl);
+    decoded = await decodeImageSource(objectUrl);
     const scale = Math.min(
       1,
-      maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1)
+      maxEdge / Math.max(decoded.width, decoded.height)
     );
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
 
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -45,7 +137,7 @@ export async function compressImageForUpload(
     // Fill white behind transparent PNGs before encoding as JPEG
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.drawImage(decoded.source, 0, 0, width, height);
 
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64Len = dataUrl.split(",")[1]?.length ?? 0;
@@ -59,6 +151,7 @@ export async function compressImageForUpload(
       height,
     };
   } finally {
+    decoded?.close();
     URL.revokeObjectURL(objectUrl);
   }
 }
@@ -117,16 +210,17 @@ export async function enhanceReceiptImage(
   dataUrl: string,
   options: EnhanceOptions = { mode: "bw", strength: "auto" }
 ): Promise<string> {
-  const img = await loadImage(dataUrl);
+  const decoded = await decodeImageSource(dataUrl);
   const params = STRENGTH_PARAMS[options.strength];
 
-  const maxDim = 1280;
+  try {
+  const maxDim = 1000;
   const scale = Math.min(
     1,
-    maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1)
+    maxDim / Math.max(decoded.width, decoded.height)
   );
-  const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-  const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+  const width = Math.max(1, Math.round(decoded.width * scale));
+  const height = Math.max(1, Math.round(decoded.height * scale));
 
   // 1. Draw source image onto working canvas
   const srcCanvas = document.createElement("canvas");
@@ -138,7 +232,7 @@ export async function enhanceReceiptImage(
   }
   srcCtx.fillStyle = "#ffffff";
   srcCtx.fillRect(0, 0, width, height);
-  srcCtx.drawImage(img, 0, 0, width, height);
+  srcCtx.drawImage(decoded.source, 0, 0, width, height);
   const srcImage = srcCtx.getImageData(0, 0, width, height);
   const src = srcImage.data;
 
@@ -271,6 +365,9 @@ export async function enhanceReceiptImage(
   srcCtx.putImageData(outImage, 0, 0);
   // JPEG 0.9 is ~6x smaller than lossless PNG, keeping DB saves fast and reliable
   return srcCanvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    decoded.close();
+  }
 }
 
 function buildIlluminationMap(
@@ -333,7 +430,16 @@ function clampByte(n: number): number {
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    // Avoid setting crossOrigin on data:/blob: URLs which breaks some .jfif decodes
+    if (/^https?:\/\//i.test(src) && typeof window !== "undefined") {
+      try {
+        if (new URL(src).origin !== window.location.origin) {
+          img.crossOrigin = "anonymous";
+        }
+      } catch {
+        // Ignore URL parse error
+      }
+    }
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
     img.src = src;
