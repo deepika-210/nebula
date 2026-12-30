@@ -37,7 +37,7 @@ export function StartUploadingButton({
       type="button"
       onClick={() => void handleClick()}
       disabled={redirecting}
-      className={`inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:opacity-80 ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.45)] transition-colors hover:bg-blue-700 disabled:cursor-wait disabled:opacity-80 ${className}`}
     >
       {redirecting ? (
         <>

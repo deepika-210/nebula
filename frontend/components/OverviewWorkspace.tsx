@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import Link from "next/link";
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   AudioLines,
   Check,
@@ -13,6 +14,9 @@ import {
   Gauge,
   MessageSquareQuote,
   ScanText,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldX,
   Sparkles,
   Star,
 } from "lucide-react";
@@ -51,6 +55,118 @@ const CLEAN_WAVEFORM_BARS = [
   8, 18, 12, 34, 22, 42, 26, 46, 18, 38, 28, 44, 16, 32, 40, 20, 42, 24, 14,
   36, 22, 38, 10, 26,
 ];
+
+interface VerificationSummary {
+  validated: number;
+  failed: number;
+  conflictsDetected: number;
+  highConfFailure: {
+    fileName: string;
+    confidence: number;
+    reason: string;
+  } | null;
+}
+
+function getRecordValidationStatus(record: DbRecord): "PASSED" | "FAILED" {
+  const extracted =
+    record.extractedJson && typeof record.extractedJson === "object"
+      ? record.extractedJson
+      : {};
+
+  const validationObj =
+    extracted.validation && typeof extracted.validation === "object"
+      ? (extracted.validation as { status?: unknown })
+      : null;
+
+  const rawStatus =
+    typeof validationObj?.status === "string"
+      ? validationObj.status
+      : typeof extracted.validation_status === "string"
+        ? extracted.validation_status
+        : null;
+
+  if (rawStatus) {
+    const upper = rawStatus.toUpperCase();
+    if (upper === "FAILED" || upper === "FAIL") return "FAILED";
+    if (upper === "PASSED" || upper === "PASS") return "PASSED";
+  }
+
+  if (record.status === "Failed") return "FAILED";
+  if (record.availability?.toUpperCase().startsWith("FAILED")) return "FAILED";
+  return "PASSED";
+}
+
+function getRecordConflictCount(record: DbRecord): number {
+  const extracted =
+    record.extractedJson && typeof record.extractedJson === "object"
+      ? record.extractedJson
+      : {};
+
+  if (Array.isArray(extracted.conflicts)) {
+    return extracted.conflicts.length;
+  }
+
+  if (Array.isArray(extracted.issues)) {
+    const conflictIssues = extracted.issues.filter((issue) => {
+      if (!issue || typeof issue !== "object") return false;
+      const type = String((issue as { type?: unknown }).type ?? "").toLowerCase();
+      return type.includes("conflict");
+    });
+    if (conflictIssues.length > 0) return conflictIssues.length;
+  }
+
+  if (Array.isArray(record.detectedIssues)) {
+    return record.detectedIssues.filter((msg) =>
+      String(msg).toLowerCase().includes("conflict")
+    ).length;
+  }
+
+  return 0;
+}
+
+function computeVerificationSummary(records: DbRecord[]): VerificationSummary {
+  let validated = 0;
+  let failed = 0;
+  let conflictsDetected = 0;
+  let highConfFailure: VerificationSummary["highConfFailure"] = null;
+
+  for (const record of records) {
+    const validationStatus = getRecordValidationStatus(record);
+    if (validationStatus === "FAILED") {
+      failed += 1;
+    } else {
+      validated += 1;
+    }
+
+    conflictsDetected += getRecordConflictCount(record);
+
+    if (validationStatus === "FAILED" && typeof record.accuracy === "number") {
+      const conf = Math.round(record.accuracy);
+      if (conf >= 80 && (!highConfFailure || conf > highConfFailure.confidence)) {
+        const extracted =
+          record.extractedJson && typeof record.extractedJson === "object"
+            ? record.extractedJson
+            : {};
+        const validationObj =
+          extracted.validation && typeof extracted.validation === "object"
+            ? (extracted.validation as { failed_rules?: unknown })
+            : null;
+        const firstRule =
+          Array.isArray(validationObj?.failed_rules) &&
+          validationObj.failed_rules.length > 0
+            ? String(validationObj.failed_rules[0])
+            : record.detectedIssues?.[0] || "Failed independent verification rule";
+        highConfFailure = {
+          fileName: record.fileName,
+          confidence: conf,
+          reason: firstRule,
+        };
+      }
+    }
+  }
+
+  return { validated, failed, conflictsDetected, highConfFailure };
+}
 
 function computeAverages(items: ReviewItem[]): ReviewAverages {
   if (items.length === 0) {
@@ -119,6 +235,7 @@ function formatReviewDate(iso: string): string {
 }
 
 export function OverviewWorkspace({ children }: { children?: ReactNode }) {
+  const [records, setRecords] = useState<DbRecord[]>([]);
   const [kpis, setKpis] = useState<WorkspaceKpis>({
     totalProcessed: 0,
     avgProcessingTime: null,
@@ -131,6 +248,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
     failed: 0,
   });
   const [statsLoaded, setStatsLoaded] = useState(false);
+  const [statsError, setStatsError] = useState(false);
 
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [author, setAuthor] = useState("");
@@ -146,10 +264,9 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
 
     async function load() {
       try {
-        const bust = Date.now();
         const [recordsRes, reviewsRes] = await Promise.all([
-          fetch(`/api/records?t=${bust}`, { cache: "no-store" }),
-          fetch(`/api/reviews?t=${bust}`, { cache: "no-store" }),
+          fetch("/api/records", { cache: "no-store" }),
+          fetch("/api/reviews", { cache: "no-store" }),
         ]);
 
         if (recordsRes.ok) {
@@ -160,10 +277,17 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           };
           if (active) {
             const list = Array.isArray(data.records) ? data.records : [];
+            setRecords(list);
             setKpis(data.kpis ?? computeKpis(list));
-            setCounts(data.counts ?? computeCategoryCounts(list));
+            setCounts(
+              list.length > 0 || !data.counts
+                ? computeCategoryCounts(list)
+                : data.counts
+            );
+            setStatsError(false);
           }
         } else {
+          if (active) setStatsError(true);
           console.error("Overview /api/records returned status:", recordsRes.status);
         }
 
@@ -176,6 +300,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           }
         }
       } catch (err) {
+        if (active) setStatsError(true);
         console.error("Overview live stats fetch failed:", err);
       } finally {
         if (active) setStatsLoaded(true);
@@ -202,6 +327,10 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
   }, []);
 
   const splitCounts = counts;
+  const verification = useMemo(
+    () => computeVerificationSummary(records),
+    [records]
+  );
   const averages = useMemo(() => computeAverages(reviews), [reviews]);
 
   const handleSubmitReview = async (event: FormEvent) => {
@@ -251,11 +380,11 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
     <>
       {/* Compact Live Stats Strip */}
       <section aria-label="Live Platform Metrics" className="mt-8 w-full">
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left dark:border-slate-700/80">
+        <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-              <Activity className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              Files Processed
+              <Activity className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+              <span className="truncate">Files Processed</span>
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               {statsLoaded ? kpis.totalProcessed : "…"}
@@ -263,13 +392,14 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               {splitCounts.images} Image &middot; {splitCounts.audio} Audio
               {splitCounts.docs > 0 ? ` · ${splitCounts.docs} Doc` : ""}
+              {splitCounts.failed > 0 ? ` · ${splitCounts.failed} Failed` : ""}
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-              <Gauge className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-              Avg. Confidence
+              <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="truncate">Avg. Confidence</span>
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400">
               {!statsLoaded
@@ -279,14 +409,14 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
                   : "—"}
             </p>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Live extraction accuracy
+              {statsError ? "Unable to reach database" : "Live extraction accuracy"}
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-              <Clock className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
-              Avg. Process Time
+              <Clock className="h-3.5 w-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
+              <span className="truncate">Avg. Process Time</span>
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               {!statsLoaded
@@ -300,10 +430,10 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-              <FileStack className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-              Supported Formats
+              <FileStack className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="truncate">Supported Formats</span>
             </div>
             <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               21+
@@ -315,10 +445,143 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
         </div>
       </section>
 
+      {/* Week 2 Verification Overview */}
+      <section
+        aria-label="Week 2 Verification Overview"
+        className="mt-8 w-full sm:mt-10"
+      >
+        <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-4 sm:p-6 dark:border-slate-700/80">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 sm:mb-5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-white">
+                  Week 2 Verification Overview
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                  <ShieldCheck className="h-3 w-3" />
+                  Independent Rules Engine
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 sm:text-[13px] dark:text-slate-400">
+                Live validation status and cross-field conflict detection from
+                processed MongoDB records.
+              </p>
+            </div>
+            <Link
+              href="/uploading"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400"
+            >
+              Inspect records
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3.5 dark:border-emerald-500/25 dark:bg-emerald-500/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-300">
+                  Validated
+                </span>
+                <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-emerald-700 dark:text-emerald-300">
+                {statsLoaded ? verification.validated : "…"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-200/75">
+                Passed schema &amp; math checks
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/60 px-4 py-3.5 dark:border-rose-500/25 dark:bg-rose-500/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold tracking-wide text-rose-700 uppercase dark:text-rose-300">
+                  Failed Validation
+                </span>
+                <ShieldX className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-rose-700 dark:text-rose-300">
+                {statsLoaded ? verification.failed : "…"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-rose-800/80 dark:text-rose-200/75">
+                Rule mismatch or guardrail block
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 px-4 py-3.5 dark:border-amber-500/25 dark:bg-amber-500/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold tracking-wide text-amber-700 uppercase dark:text-amber-300">
+                  Conflicts Detected
+                </span>
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-700 dark:text-amber-300">
+                {statsLoaded ? verification.conflictsDetected : "…"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-800/80 dark:text-amber-200/75">
+                Contradicting totals or values
+              </p>
+            </div>
+          </div>
+
+          {/* Confidence != Validity Visual Callout */}
+          <div className="mt-4 rounded-xl border border-slate-200/90 bg-slate-50/80 p-3.5 sm:p-4 dark:border-slate-700/80 dark:bg-slate-900/70">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <p className="text-xs font-bold text-slate-900 sm:text-[13px] dark:text-white">
+                    High Confidence &ne; Validated
+                  </p>
+                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                    {verification.highConfFailure
+                      ? "Live DB example"
+                      : "Example"}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300">
+                  {verification.highConfFailure ? (
+                    <>
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">
+                        {verification.highConfFailure.fileName}
+                      </span>{" "}
+                      scored high OCR confidence yet failed independent
+                      verification: {verification.highConfFailure.reason}
+                    </>
+                  ) : (
+                    <>
+                      A model can read a value clearly at{" "}
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">
+                        96%
+                      </span>{" "}
+                      confidence and still fail verification (e.g., line items
+                      don&apos;t sum to the printed total or a date/currency
+                      conflicts across pages).
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-[11px] font-bold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  <Gauge className="h-3.5 w-3.5" />
+                  {verification.highConfFailure
+                    ? `${verification.highConfFailure.confidence}% Confidence`
+                    : "96% Confidence"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300">
+                  <ShieldX className="h-3.5 w-3.5" />
+                  Validation Failed
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {children}
 
       {/* Compact "Before vs. After" Showcase Strip */}
-      <section aria-label="Before vs After Showcase" className="mt-12 w-full">
+      <section aria-label="Before vs After Showcase" className="mt-10 w-full sm:mt-12">
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
@@ -338,10 +601,10 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
           {/* Receipt OCR Teaser */}
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-5 dark:border-slate-700/80">
-            <div className="mb-3.5 flex items-center justify-between gap-2">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-4 sm:p-5 dark:border-slate-700/80">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <ScanText className="h-4 w-4" />
@@ -412,8 +675,8 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           </div>
 
           {/* Audio STT Teaser */}
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-5 dark:border-slate-700/80">
-            <div className="mb-3.5 flex items-center justify-between gap-2">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-4 sm:p-5 dark:border-slate-700/80">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
                 <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-purple-200 bg-purple-50 text-purple-600 dark:border-purple-500/30 dark:bg-purple-500/15 dark:text-purple-300">
                   <AudioLines className="h-4 w-4" />
@@ -473,7 +736,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
       <section
         id="reviews"
         aria-label="Ratings and Reviews"
-        className="mt-12 w-full scroll-mt-24"
+        className="mt-10 w-full scroll-mt-24 sm:mt-12"
       >
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -519,11 +782,11 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           ))}
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
           {/* Interactive Review Form */}
           <form
             onSubmit={(e) => void handleSubmitReview(e)}
-            className="nebula-card-grid flex flex-col justify-between rounded-2xl border border-slate-200/90 p-6 dark:border-slate-700/80"
+            className="nebula-card-grid flex flex-col justify-between rounded-2xl border border-slate-200/90 p-4 sm:p-6 dark:border-slate-700/80"
           >
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -592,7 +855,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           </form>
 
           {/* Recent Reviews Cards */}
-          <div className="nebula-card-grid flex flex-col rounded-2xl border border-slate-200/90 p-6 dark:border-slate-700/80">
+          <div className="nebula-card-grid flex flex-col rounded-2xl border border-slate-200/90 p-4 sm:p-6 dark:border-slate-700/80">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
                 <MessageSquareQuote className="h-4 w-4 text-blue-600 dark:text-blue-400" />

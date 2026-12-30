@@ -41,45 +41,45 @@ const HOW_IT_WORKS_CARDS = [
 
 export default function HomePage() {
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-8 sm:px-6 sm:py-14 lg:px-8">
       {/* Clean, proportional NEXORA logo */}
-      <div className="mb-5 rounded-3xl border border-blue-100 bg-white px-6 py-4 shadow-[0_14px_38px_-10px_rgba(37,99,235,0.2)] dark:border-slate-700/80 dark:shadow-[0_16px_42px_-12px_rgba(59,130,246,0.3)]">
+      <div className="mb-4 rounded-3xl border border-blue-100 bg-white px-5 py-3.5 shadow-[0_14px_38px_-10px_rgba(37,99,235,0.2)] sm:mb-5 sm:px-6 sm:py-4 dark:border-slate-700/80 dark:shadow-[0_16px_42px_-12px_rgba(59,130,246,0.3)]">
         <Image
           src="/nexora-logo.png"
           alt="NEXORA — Turn Any Input into Intelligence"
           width={1408}
           height={782}
           priority
-          className="h-auto w-56 object-contain sm:w-72"
+          className="h-auto w-48 object-contain sm:w-72"
         />
       </div>
 
       {/* Main Hero Heading */}
-      <h1 className="max-w-4xl text-center text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[46px] lg:leading-[1.15] dark:text-white">
+      <h1 className="max-w-4xl text-center text-[28px] leading-[1.18] font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[46px] lg:leading-[1.15] dark:text-white">
         Turn Any Input into Intelligence
       </h1>
 
       {/* Subheadline */}
-      <p className="mt-4 max-w-2xl text-center text-base font-medium text-slate-600 sm:text-[18px] dark:text-slate-300">
+      <p className="mt-3.5 max-w-2xl text-center text-[15px] leading-relaxed font-medium text-slate-600 sm:mt-4 sm:text-[18px] dark:text-slate-300">
         Unified dual-track AI by NEXORA that transforms blurry scans, crumpled
         bills, and noisy recordings into verified, structured outputs.
       </p>
 
       {/* Primary Action CTAs */}
-      <div className="focus-group-subtle mt-7 flex flex-wrap items-center justify-center gap-3">
-        <StartUploadingButton />
+      <div className="focus-group-subtle mt-6 flex w-full flex-col items-stretch justify-center gap-3 sm:mt-7 sm:w-auto sm:flex-row sm:items-center">
+        <StartUploadingButton className="w-full sm:w-auto" />
         <Link
           href="/feature-summary"
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-700 sm:w-auto dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           Explore Features &amp; Summary
         </Link>
       </div>
 
-      {/* Live Stats Strip → How It Works → Before vs. After Showcase → Ratings & Reviews (#reviews) */}
+      {/* Live Stats Strip → Week 2 Verification → How It Works → Before vs. After Showcase → Ratings & Reviews (#reviews) */}
       <OverviewWorkspace>
-        <section aria-label="How NEXORA Works" className="mt-12 w-full">
-          <div className="mb-6 text-center">
+        <section aria-label="How NEXORA Works" className="mt-10 w-full sm:mt-12">
+          <div className="mb-5 text-center sm:mb-6">
             <h2 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-white">
               How NEXORA Works
             </h2>
@@ -88,14 +88,14 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div className="focus-group grid w-full grid-cols-1 gap-5 md:grid-cols-3">
+          <div className="focus-group grid w-full grid-cols-1 gap-4 sm:gap-5 md:grid-cols-3">
             {HOW_IT_WORKS_CARDS.map((card) => {
               const Icon = card.icon;
               return (
                 <Link
                   key={card.title}
                   href={card.href}
-                  className={`nebula-card-grid group flex flex-col items-center rounded-2xl border border-slate-200/90 px-6 py-7 text-center dark:border-slate-700/80 ${card.hoverBorderClass}`}
+                  className={`nebula-card-grid group flex flex-col items-center rounded-2xl border border-slate-200/90 px-5 py-6 text-center sm:px-6 sm:py-7 dark:border-slate-700/80 ${card.hoverBorderClass}`}
                 >
                   <div
                     className={`mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border shadow-xs transition-transform duration-200 group-hover:scale-105 ${card.iconWrapClass}`}
