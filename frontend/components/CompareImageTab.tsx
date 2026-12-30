@@ -42,7 +42,9 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
 
   const hasSavedAiOrScan =
     Boolean(record.enhancedImageUrl) &&
-    (record.enhancedBy === "nano_banana" || record.enhancedBy === "opencv_scan");
+    (record.enhancedBy === "nano_banana" ||
+      record.enhancedBy === "opencv_scan" ||
+      record.enhancedBy === "canvas");
 
   const [scannedResult, setScannedResult] = useState<{
     source: string;
@@ -55,15 +57,23 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
 
   const sourceUrl = record.originalImageUrl;
 
-  // Automatically run free client-side OpenCV.js document scanner (with canvas fallback)
-  // when no Nano Banana or previously saved OpenCV scan exists.
+  // Automatically run fast non-blocking client-side canvas enhancement
+  // when no saved enhanced image exists yet.
   useEffect(() => {
     if (!sourceUrl || hasSavedAiOrScan) return;
     let cancelled = false;
 
+    // Safety timeout so the UI can never stay stuck on a spinner
+    const fallbackTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setFailedSource(sourceUrl);
+      }
+    }, 6000);
+
     scanDocumentImage(sourceUrl)
       .then((res) => {
         if (cancelled) return;
+        window.clearTimeout(fallbackTimer);
         setScannedResult({
           source: sourceUrl,
           dataUrl: res.dataUrl,
@@ -71,7 +81,7 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
         });
         setFailedSource(null);
 
-        // Silently persist the scanned output to local DB so refresh is instant
+        // Silently persist the enhanced output to MongoDB so refresh is instant
         if (!persistedScanRef.current) {
           persistedScanRef.current = true;
           void fetch(`/api/records/${encodeURIComponent(record.id)}`, {
@@ -85,11 +95,15 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
         }
       })
       .catch(() => {
-        if (!cancelled) setFailedSource(sourceUrl);
+        if (!cancelled) {
+          window.clearTimeout(fallbackTimer);
+          setFailedSource(sourceUrl);
+        }
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(fallbackTimer);
     };
   }, [sourceUrl, hasSavedAiOrScan, record.id]);
 
@@ -149,7 +163,8 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     const suffix = isNanoBanana ? "ai_restored" : "auto_scanned";
     const link = document.createElement("a");
     link.href = downloadUrl;
-    link.download = `${baseName}_${suffix}.png`;
+    const ext = downloadUrl.startsWith("data:image/jpeg") ? "jpg" : "png";
+    link.download = `${baseName}_${suffix}.${ext}`;
     link.click();
   };
 
@@ -295,7 +310,7 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
               isScanning ? (
                 <div className="flex flex-col items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                   <Loader2 className="h-6 w-6 animate-spin text-emerald-600 dark:text-emerald-400" />
-                  <span>Detecting corners &amp; flattening scan...</span>
+                  <span>Enhancing &amp; sharpening scan...</span>
                 </div>
               ) : (
                 <div className="flex max-h-[350px] w-full items-center justify-center overflow-hidden rounded-xl border border-emerald-200/80 bg-white p-2 shadow-md dark:border-emerald-500/30 dark:bg-slate-900">
