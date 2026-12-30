@@ -71,14 +71,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </video>
           <div className="absolute inset-0 bg-white/25 dark:bg-slate-950/35" />
         </div>
-        <div className="relative z-10 min-h-screen">
-          <AuthSessionProvider>
-            <IroAssistantProvider>
+        <AuthSessionProvider>
+          <IroAssistantProvider>
+            <div className="relative z-10 min-h-screen">
               <AppShell>{children}</AppShell>
-              <IroAssistant />
-            </IroAssistantProvider>
-          </AuthSessionProvider>
-        </div>
+            </div>
+            <IroAssistant />
+          </IroAssistantProvider>
+        </AuthSessionProvider>
       </body>
     </html>
   );
