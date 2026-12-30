@@ -178,6 +178,19 @@ function IroFloatingWidget() {
   const [videoFailed, setVideoFailed] = useState(false);
   const counterRef = useRef(0);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Force muted + programmatic play() when IRO opens so browsers don't leave video paused/blank
+  useEffect(() => {
+    if (!isOpen || videoFailed) return;
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = true;
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
+    }
+  }, [isOpen, videoFailed]);
 
   // Lock background scroll & close on Escape while IRO full-screen mode is open
   useEffect(() => {
@@ -326,21 +339,36 @@ function IroFloatingWidget() {
       {isOpen && (
         <div
           aria-hidden="true"
-          className="modal-backdrop-in pointer-events-none fixed inset-0 z-40 overflow-hidden bg-gradient-to-br from-slate-950 via-blue-950 to-slate-950 transition-opacity duration-300"
+          className="modal-backdrop-in iro-animated-backdrop pointer-events-none fixed inset-0 z-40 overflow-hidden transition-opacity duration-300"
         >
           {!videoFailed && (
             <video
+              ref={videoRef}
+              src="/iro-bg.mp4"
               autoPlay
               loop
               muted
               playsInline
+              preload="auto"
+              onLoadedData={() => {
+                const video = videoRef.current;
+                if (video) {
+                  video.muted = true;
+                  void video.play().catch(() => {});
+                }
+              }}
+              onCanPlay={() => {
+                const video = videoRef.current;
+                if (video && video.paused) {
+                  video.muted = true;
+                  void video.play().catch(() => {});
+                }
+              }}
               onError={() => setVideoFailed(true)}
-              className="iro-cinematic-video pointer-events-none h-full w-full object-cover"
-            >
-              <source src="/iro-bg.mp4" type="video/mp4" />
-            </video>
+              className="iro-cinematic-video pointer-events-none relative z-10 h-full w-full object-cover"
+            />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-slate-950/15" />
+          <div className="pointer-events-none absolute inset-0 z-20 bg-slate-950/15" />
         </div>
       )}
 

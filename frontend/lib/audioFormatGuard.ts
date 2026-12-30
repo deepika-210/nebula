@@ -2,6 +2,7 @@ export type SupportedAudioFormat =
   | "wav"
   | "mp3"
   | "m4a"
+  | "aac"
   | "flac"
   | "ogg"
   | "webm";
@@ -9,7 +10,9 @@ export type SupportedAudioFormat =
 export const SUPPORTED_AUDIO_EXTENSIONS = [
   ".wav",
   ".mp3",
+  ".mpeg",
   ".m4a",
+  ".aac",
   ".flac",
   ".ogg",
   ".oga",
@@ -21,6 +24,7 @@ const MIME_BY_FORMAT: Record<SupportedAudioFormat, string> = {
   wav: "audio/wav",
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
+  aac: "audio/aac",
   flac: "audio/flac",
   ogg: "audio/ogg",
   webm: "audio/webm",
@@ -30,8 +34,10 @@ const FORMAT_BY_EXTENSION: Record<string, SupportedAudioFormat> = {
   ".wav": "wav",
   ".wave": "wav",
   ".mp3": "mp3",
+  ".mpeg": "mp3",
   ".m4a": "m4a",
   ".mp4": "m4a",
+  ".aac": "aac",
   ".flac": "flac",
   ".ogg": "ogg",
   ".oga": "ogg",
@@ -52,7 +58,9 @@ const FORMAT_BY_MIME: Record<string, SupportedAudioFormat> = {
   "audio/mp4": "m4a",
   "audio/x-m4a": "m4a",
   "audio/m4a": "m4a",
-  "audio/aac": "m4a",
+  "audio/aac": "aac",
+  "audio/x-aac": "aac",
+  "audio/aacp": "aac",
   "video/mp4": "m4a",
   "audio/flac": "flac",
   "audio/x-flac": "flac",
@@ -114,6 +122,10 @@ export function sniffAudioContainer(buf: Buffer): SupportedAudioFormat | null {
   }
   if (buf.length >= 3 && buf.subarray(0, 3).toString("ascii") === "ID3") {
     return "mp3";
+  }
+  // ADTS AAC frame sync (0xFFF0 / 0xFFF1 / 0xFFF9) — common for WhatsApp .aac voice notes
+  if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
+    return "aac";
   }
   if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
     return "mp3";
@@ -177,7 +189,7 @@ export function inspectAudioUpload(
   if (!sniffedFormat && !extFormat && !mimeFormat) {
     return {
       ok: false,
-      error: `Unsupported audio format "${ext || cleanMime || "unknown"}". Supported formats: WAV, MP3, M4A, FLAC, OGG (and live-mic WebM).`,
+      error: `Unsupported audio format "${ext || cleanMime || "unknown"}". Supported formats: WAV, MP3, MPEG, M4A, AAC, FLAC, OGG, OPUS (and live-mic WebM).`,
       format: null,
       mimeType: cleanMime || "application/octet-stream",
       declaredExtension: ext,
@@ -189,7 +201,7 @@ export function inspectAudioUpload(
   if (!sniffedFormat && (extFormat || mimeFormat)) {
     return {
       ok: false,
-      error: `Corrupted or unrecognized audio container in "${fileName}". Header bytes do not match WAV, MP3, M4A, FLAC, OGG, or WebM.`,
+      error: `Corrupted or unrecognized audio container in "${fileName}". Header bytes do not match WAV, MP3, MPEG, M4A, AAC, FLAC, OGG, OPUS, or WebM.`,
       format: null,
       mimeType: MIME_BY_FORMAT[extFormat ?? mimeFormat!] ?? "application/octet-stream",
       declaredExtension: ext,

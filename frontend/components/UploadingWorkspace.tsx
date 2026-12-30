@@ -147,7 +147,7 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
   }
   if (
     mimeType.startsWith("audio/") ||
-    /\.(wav|mp3|m4a|flac|ogg|oga|opus|webm)$/.test(lower)
+    /\.(wav|mp3|m4a|aac|mpeg|flac|ogg|oga|opus|webm)$/.test(lower)
   ) {
     return "Audio";
   }

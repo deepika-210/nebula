@@ -186,14 +186,33 @@ body {
   opacity: 0.75;
 }
 
+/* Subtle animated gradient fallback behind /iro-bg.mp4 while buffering */
+@keyframes iroGradientShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.iro-animated-backdrop {
+  background: linear-gradient(125deg, #020617, #0b1938, #0f172a, #082f49, #020617);
+  background-size: 320% 320%;
+  animation: iroGradientShift 12s ease infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .modal-backdrop-in,
-  .modal-panel-in {
+  .modal-panel-in,
+  .iro-animated-backdrop {
     animation: none;
   }
 
-  .bg-nexora-video,
-  .iro-cinematic-video {
+  .bg-nexora-video {
     display: none;
   }
 }
