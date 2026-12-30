@@ -479,6 +479,34 @@ class TestAudioExtremesAndSpeakers(unittest.TestCase):
             val_t = validate_audio_extraction(transcript="hi", before_quality=t_q, audio_quality=t_q)
             self.assertIn("AUDIO_TOO_SHORT", {r["rule"] for r in val_t["failed_rules"]})
 
+    def test_music_tag_filter_and_vocal_isolation(self):
+        from extract_audio import _is_non_speech_tag_only
+        from preprocess_audio import isolate_vocals_from_music
+
+        self.assertTrue(_is_non_speech_tag_only("[Music]"))
+        self.assertTrue(_is_non_speech_tag_only("(upbeat background music)"))
+        self.assertTrue(_is_non_speech_tag_only("♪ ♫"))
+        self.assertTrue(_is_non_speech_tag_only("music only"))
+        self.assertFalse(_is_non_speech_tag_only("[Music] Hello everyone, total is 500"))
+        self.assertFalse(_is_non_speech_tag_only("Order ID 48291"))
+
+        sr = 16000
+        voice = self._synth_voice(sr, 1.5, f0=180.0, amp=0.3)
+        t = np.linspace(0, 1.5, int(sr * 1.5), endpoint=False)
+        sub_bass = (0.35 * np.sin(2 * np.pi * 45.0 * t)).astype(np.float32)
+        cymbal = (0.20 * np.sin(2 * np.pi * 6500.0 * t)).astype(np.float32)
+        mixed = np.clip(voice + sub_bass + cymbal, -1.0, 1.0)
+        isolated = isolate_vocals_from_music(mixed, sr)
+        self.assertEqual(isolated.shape, mixed.shape)
+        self.assertFalse(np.isnan(isolated).any())
+        # Verify out-of-band sub-bass (45 Hz) energy was heavily attenuated
+        spec_before = np.abs(np.fft.rfft(mixed)) ** 2
+        spec_after = np.abs(np.fft.rfft(isolated)) ** 2
+        freqs = np.fft.rfftfreq(mixed.size, d=1.0 / sr)
+        bass_ratio_before = float(np.sum(spec_before[freqs < 80]) / (np.sum(spec_before) + 1e-12))
+        bass_ratio_after = float(np.sum(spec_after[freqs < 80]) / (np.sum(spec_after) + 1e-12))
+        self.assertLess(bass_ratio_after, bass_ratio_before * 0.25)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

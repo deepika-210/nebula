@@ -9,10 +9,10 @@ from faster_whisper import WhisperModel
 from pydantic import BaseModel, Field
 
 try:
-    from preprocess_audio import load_audio_mono, measure_audio_quality
+    from preprocess_audio import isolate_vocals_from_music, load_audio_mono, measure_audio_quality
     from schemas import ExtractionResult
 except ImportError:
-    from src.preprocess_audio import load_audio_mono, measure_audio_quality
+    from src.preprocess_audio import isolate_vocals_from_music, load_audio_mono, measure_audio_quality
     from src.schemas import ExtractionResult
 
 _MODEL_CACHE: dict[tuple[str, str, str], WhisperModel] = {}
@@ -73,6 +73,36 @@ def _get_whisper_model(
     if key not in _MODEL_CACHE:
         _MODEL_CACHE[key] = WhisperModel(model_size, device=device, compute_type=compute_type)
     return _MODEL_CACHE[key]
+
+
+def _is_non_speech_tag_only(text: str) -> bool:
+    """Return True if text is empty or only music/noise tags like '[Music]' or '♪'."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return True
+    stripped = re.sub(
+        r"\[[^\]]*(?:music|noise|silence|applause|laughter|inaudible|instrumental|singing|beat)[^\]]*\]",
+        " ",
+        cleaned,
+        flags=re.I,
+    )
+    stripped = re.sub(
+        r"\([^)]*(?:music|noise|silence|applause|laughter|inaudible|instrumental|singing|beat)[^)]*\)",
+        " ",
+        stripped,
+        flags=re.I,
+    )
+    stripped = re.sub(r"[♪♫🎵🎶]+", " ", stripped)
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    if not stripped:
+        return True
+    return bool(
+        re.match(
+            r"^(?:only\s+)?(?:background\s+)?(?:music|instrumental|silence|noise|no\s+speech(?:\s+detected)?)(?:\s+only)?\.?$",
+            stripped,
+            re.I,
+        )
+    )
 
 
 def _clamp01(value: float) -> float:
@@ -231,78 +261,111 @@ def transcribe_audio(
             extraction_notes=notes,
         )
 
+    def _run_whisper_pass(
+        waveform,
+        no_speech_threshold: float,
+        log_prob_threshold: float,
+    ):
+        raw_segments, info = model.transcribe(
+            waveform,
+            beam_size=5,
+            language=language,
+            word_timestamps=word_timestamps,
+            # Higher thresholds prevent music/noise from dropping real spoken words
+            no_speech_threshold=no_speech_threshold,
+            log_prob_threshold=log_prob_threshold,
+            condition_on_previous_text=False,
+        )
+        segs_out: list[TranscriptSegment] = []
+        word_probs_all: list[float] = []
+        low_words: list[dict[str, Any]] = []
+        parts: list[str] = []
+
+        for seg in raw_segments:
+            seg_text = (seg.text or "").strip()
+            if not seg_text or _is_non_speech_tag_only(seg_text):
+                continue
+            parts.append(seg_text)
+
+            avg_lp = float(getattr(seg, "avg_logprob", -1.0))
+            lp_conf = _clamp01(math.exp(avg_lp))
+            no_speech = _clamp01(float(getattr(seg, "no_speech_prob", 0.0)))
+
+            words_out: list[WordConfidence] = []
+            seg_word_probs: list[float] = []
+            for w in getattr(seg, "words", None) or []:
+                w_text = (getattr(w, "word", "") or "").strip()
+                if not w_text:
+                    continue
+                w_prob = _clamp01(float(getattr(w, "probability", lp_conf)))
+                w_start = round(float(getattr(w, "start", seg.start)), 3)
+                w_end = round(float(getattr(w, "end", seg.end)), 3)
+                words_out.append(
+                    WordConfidence(word=w_text, start=w_start, end=w_end, probability=round(w_prob, 4))
+                )
+                seg_word_probs.append(w_prob)
+                word_probs_all.append(w_prob)
+                if w_prob < LOW_WORD_PROB_THRESHOLD:
+                    low_words.append(
+                        {
+                            "word": w_text,
+                            "start": w_start,
+                            "end": w_end,
+                            "probability": round(w_prob, 4),
+                        }
+                    )
+
+            mean_wp = round(sum(seg_word_probs) / len(seg_word_probs), 4) if seg_word_probs else None
+            min_wp = round(min(seg_word_probs), 4) if seg_word_probs else None
+            word_or_lp = mean_wp if mean_wp is not None else lp_conf
+            speech_presence = _clamp01(1.0 - no_speech)
+            seg_conf = _clamp01((0.5 * word_or_lp + 0.5 * lp_conf) * (0.5 + 0.5 * speech_presence))
+
+            segs_out.append(
+                TranscriptSegment(
+                    start=round(float(seg.start), 3),
+                    end=round(float(seg.end), 3),
+                    text=seg_text,
+                    avg_logprob=round(avg_lp, 4),
+                    logprob_confidence=round(lp_conf, 4),
+                    no_speech_prob=round(no_speech, 4),
+                    mean_word_probability=mean_wp,
+                    min_word_probability=min_wp,
+                    confidence=round(seg_conf, 4),
+                    words=words_out,
+                )
+            )
+        return info, segs_out, word_probs_all, low_words, " ".join(parts).strip()
+
     model = _get_whisper_model(model_size=model_size, device=device, compute_type=compute_type)
-    raw_segments, info = model.transcribe(
+    info, segments_out, all_word_probs, low_conf_words, full_text = _run_whisper_pass(
         audio,
-        beam_size=5,
-        language=language,
-        word_timestamps=word_timestamps,
+        no_speech_threshold=0.85,
+        log_prob_threshold=-1.5,
     )
 
-    segments_out: list[TranscriptSegment] = []
-    all_word_probs: list[float] = []
-    low_conf_words: list[dict[str, Any]] = []
-    text_parts: list[str] = []
-
-    for seg in raw_segments:
-        seg_text = (seg.text or "").strip()
-        if not seg_text:
-            continue
-        text_parts.append(seg_text)
-
-        avg_lp = float(getattr(seg, "avg_logprob", -1.0))
-        lp_conf = _clamp01(math.exp(avg_lp))
-        no_speech = _clamp01(float(getattr(seg, "no_speech_prob", 0.0)))
-
-        words_out: list[WordConfidence] = []
-        seg_word_probs: list[float] = []
-        for w in getattr(seg, "words", None) or []:
-            w_text = (getattr(w, "word", "") or "").strip()
-            if not w_text:
-                continue
-            w_prob = _clamp01(float(getattr(w, "probability", lp_conf)))
-            w_start = round(float(getattr(w, "start", seg.start)), 3)
-            w_end = round(float(getattr(w, "end", seg.end)), 3)
-            words_out.append(
-                WordConfidence(word=w_text, start=w_start, end=w_end, probability=round(w_prob, 4))
-            )
-            seg_word_probs.append(w_prob)
-            all_word_probs.append(w_prob)
-            if w_prob < LOW_WORD_PROB_THRESHOLD:
-                low_conf_words.append(
-                    {
-                        "word": w_text,
-                        "start": w_start,
-                        "end": w_end,
-                        "probability": round(w_prob, 4),
-                    }
-                )
-
-        mean_wp = round(sum(seg_word_probs) / len(seg_word_probs), 4) if seg_word_probs else None
-        min_wp = round(min(seg_word_probs), 4) if seg_word_probs else None
-        # Blend word probability and exp(avg_logprob), tempered by speech presence
-        word_or_lp = mean_wp if mean_wp is not None else lp_conf
-        speech_presence = _clamp01(1.0 - no_speech)
-        seg_conf = _clamp01((0.5 * word_or_lp + 0.5 * lp_conf) * (0.5 + 0.5 * speech_presence))
-
-        segments_out.append(
-            TranscriptSegment(
-                start=round(float(seg.start), 3),
-                end=round(float(seg.end), 3),
-                text=seg_text,
-                avg_logprob=round(avg_lp, 4),
-                logprob_confidence=round(lp_conf, 4),
-                no_speech_prob=round(no_speech, 4),
-                mean_word_probability=mean_wp,
-                min_word_probability=min_wp,
-                confidence=round(seg_conf, 4),
-                words=words_out,
-            )
+    # Automatic Pass 2 vocal-focus retry if non-silent audio yielded empty / music-only output
+    if (not segments_out or _is_non_speech_tag_only(full_text)) and not quality["is_silent"]:
+        vocal_audio = isolate_vocals_from_music(audio, sr)
+        r_info, r_segs, r_wps, r_low, r_text = _run_whisper_pass(
+            vocal_audio,
+            no_speech_threshold=0.95,
+            log_prob_threshold=-2.0,
         )
+        if r_segs and not _is_non_speech_tag_only(r_text):
+            info, segments_out, all_word_probs, low_conf_words, full_text = (
+                r_info,
+                r_segs,
+                r_wps,
+                r_low,
+                r_text,
+            )
+            notes.append(
+                "Pass 1 returned empty/music-only; recovered speech using vocal-focus bandpass + HPSS retry."
+            )
 
-    full_text = " ".join(text_parts).strip()
-    if not segments_out or not full_text:
-        notes.append("Whisper detected no speech in audio.")
+    if not segments_out or _is_non_speech_tag_only(full_text):
+        notes.append("Whisper detected no speech in audio (even after vocal-focus retry).")
         fields, _, missing_reasons = extract_spoken_fields("")
         return TranscriptResult(
             file=audio_path.name,

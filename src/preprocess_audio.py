@@ -101,6 +101,47 @@ def _highpass_filter(audio: np.ndarray, sr: int, cutoff_hz: float = 80.0) -> np.
     return sosfiltfilt(sos, audio).astype(np.float32)
 
 
+def speech_band_filter(
+    audio: np.ndarray,
+    sr: int,
+    low_hz: float = 100.0,
+    high_hz: float = 4500.0,
+) -> np.ndarray:
+    """Zero-phase Butterworth bandpass isolating core human speech formants."""
+    y = np.asarray(audio, dtype=np.float32).flatten()
+    if y.size < 32 or sr <= 0:
+        return y
+    nyquist = sr / 2.0
+    lo = max(20.0, low_hz)
+    hi = min(nyquist * 0.92, high_hz)
+    if hi <= lo:
+        return y
+    sos = butter(4, [lo, hi], btype="bandpass", fs=sr, output="sos")
+    return sosfiltfilt(sos, y).astype(np.float32)
+
+
+def isolate_vocals_from_music(audio: np.ndarray, sr: int) -> np.ndarray:
+    """Attenuate percussive beats/drums and out-of-band music while preserving speech."""
+    y = np.asarray(audio, dtype=np.float32).flatten()
+    if y.size < int(sr * 0.25) or float(np.sqrt(np.mean(np.square(y)))) < 1e-4:
+        return y
+
+    # 1. Remove sub-bass kick drums & high cymbal hiss outside speech band
+    band = speech_band_filter(y, sr, low_hz=110.0, high_hz=4500.0)
+    # 2. Separate harmonic (voice/melody) from percussive (drums/claps) and suppress beats
+    try:
+        y_harm, y_perc = librosa.effects.hpss(band)
+        isolated = (y_harm + 0.15 * y_perc).astype(np.float32)
+    except Exception:
+        isolated = band
+
+    # 3. Gentle peak normalize so quiet speech over music is clearly audible to Whisper
+    peak = float(np.max(np.abs(isolated)))
+    if peak > 1e-6:
+        isolated = (isolated * (HEADROOM_PEAK / peak)).astype(np.float32)
+    return np.nan_to_num(isolated, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+
 def _detect_echo(audio: np.ndarray, sr: int) -> dict[str, Any]:
     """Detect audible echo / reverberation via normalized envelope autocorrelation (40-450 ms)."""
     y = np.asarray(audio, dtype=np.float32).flatten()
@@ -312,6 +353,24 @@ def measure_audio_quality(audio: np.ndarray, sr: int) -> dict[str, Any]:
         low_energy = float(np.sum(spec[freqs < 90.0]))
         low_freq_rumble_ratio = float(low_energy / total_energy)
 
+        # High sustained energy with very few pauses often indicates background music / bed
+        silence_thresh_probe = min(0.015, max(0.002, speech_rms * 0.06))
+        sil_probe = float(np.mean(frame_rms < silence_thresh_probe))
+        # Percussive ratio check on short slice (up to 4 s) for beat/drum detection
+        beat_ratio = 0.0
+        if y.size >= int(sr * 0.5):
+            try:
+                slice_y = y[: min(y.size, sr * 4)]
+                y_h, y_p = librosa.effects.hpss(slice_y)
+                e_tot = float(np.mean(np.square(slice_y))) + 1e-12
+                beat_ratio = float(np.mean(np.square(y_p)) / e_tot)
+            except Exception:
+                beat_ratio = 0.0
+        possible_music = bool(
+            (sil_probe < 0.08 and beat_ratio >= 0.18 and rms > 0.03)
+            or (beat_ratio >= 0.30 and rms > 0.02)
+        )
+
         silence_thresh = min(0.015, max(0.002, speech_rms * 0.06))
         silence_ratio = float(np.mean(frame_rms < silence_thresh))
         if speech_rms / max(noise_floor_rms, 1e-6) >= 1.25:
@@ -348,6 +407,8 @@ def measure_audio_quality(audio: np.ndarray, sr: int) -> dict[str, Any]:
         "dynamic_range_db": round(dynamic_range_db, 2),
         "spectral_flatness": round(spectral_flatness, 4),
         "low_freq_rumble_ratio": round(low_freq_rumble_ratio, 4),
+        "percussive_beat_ratio": round(beat_ratio if not is_silent else 0.0, 4),
+        "possible_music": possible_music if not is_silent else False,
         "has_echo": echo_info["has_echo"],
         "echo_score": echo_info["echo_score"],
         "echo_delay_ms": echo_info["echo_delay_ms"],
@@ -378,6 +439,9 @@ def diagnose_audio_conditions(quality: dict[str, Any]) -> list[str]:
         flags.append("moderate_background_noise")
     if rumble > 0.25:
         flags.append("low_freq_hum_or_rumble")
+
+    if quality.get("possible_music"):
+        flags.append("possible_background_music")
 
     if quality.get("has_echo"):
         flags.append("echo_or_reverb")
@@ -442,8 +506,12 @@ def preprocess_audio_with_metrics(
                 cleaned_audio = (cleaned_audio * (HEADROOM_PEAK / peak)).astype(np.float32)
                 steps_applied.append("attenuate_to_headroom (-1 dBFS)")
 
-        # 2. High-pass filter when low-freq hum, heavy noise, or echo is present
-        if (
+        # 2. If background music/beats detected, isolate speech band + soften drums
+        #    and avoid aggressive spectral gating that damages vocals under music.
+        if "possible_background_music" in conditions:
+            cleaned_audio = isolate_vocals_from_music(cleaned_audio, sr)
+            steps_applied.append("speech_band_vocal_isolation(110-4500Hz+hpss)")
+        elif (
             "low_freq_hum_or_rumble" in conditions
             or "heavy_background_noise" in conditions
             or "echo_or_reverb" in conditions
@@ -452,9 +520,11 @@ def preprocess_audio_with_metrics(
             cleaned_audio = _highpass_filter(cleaned_audio, sr, cutoff_hz=cutoff)
             steps_applied.append(f"highpass_filter({int(cutoff)}Hz)")
 
-        # 3. Adaptive spectral noise reduction
+        # 3. Adaptive spectral noise reduction (gentle under music to protect speech)
         if prop_decrease is None:
-            if "heavy_background_noise" in conditions:
+            if "possible_background_music" in conditions:
+                used_prop_decrease = 0.25
+            elif "heavy_background_noise" in conditions:
                 used_prop_decrease = 0.80
             elif "moderate_background_noise" in conditions:
                 used_prop_decrease = 0.65

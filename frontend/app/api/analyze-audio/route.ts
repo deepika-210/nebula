@@ -7,6 +7,23 @@ import { detectConflicts } from "@/lib/verification/conflictDetector";
 import { computeConfidence } from "@/lib/verification/confidence";
 
 const AUDIO_MODEL = "gemini-3.5-flash-lite";
+const VOCAL_RETRY_MODEL = "gemini-2.5-flash";
+
+function isNonSpeechMarkerOnly(text: string): boolean {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return true;
+  // Strip bracketed/parenthesized audio tags like [Music], (upbeat music), ♪
+  const withoutTags = cleaned
+    .replace(/\[[^\]]*(?:music|noise|silence|audio|applause|laughter|inaudible|no\s+speech|instrumental|singing|beat|background|static|sound)[^\]]*\]/gi, " ")
+    .replace(/\([^)]*(?:music|noise|silence|audio|applause|laughter|inaudible|no\s+speech|instrumental|singing|beat|background|static|sound)[^)]*\)/gi, " ")
+    .replace(/[♪♫🎵🎶]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!withoutTags) return true;
+  return /^(?:only\s+)?(?:background\s+)?(?:music|instrumental|noise|static|silence|no\s+speech(?:\s+detected)?|file\s+contains\s+(?:only\s+)?music|music\s+only|none|n\/a)\.?$/i.test(
+    withoutTags
+  );
+}
 
 function stripDataUrlPrefix(dataUrl: string, fallbackMime: string) {
   const match = dataUrl.match(/^data:([^;]+)(?:;[^,]*)?;base64,(.+)$/);
@@ -117,7 +134,7 @@ export async function POST(request: Request) {
   mimeType = inspection.mimeType;
   const formatDiscrepancies = inspection.discrepancies;
 
-  const prompt = `You are a precision speech-to-text transcription and entity extraction engine. Listen carefully to the provided audio file (${fileName}) and return ONLY a valid JSON object matching this exact schema (no markdown, no commentary):
+  const prompt = `You are a precision speech-to-text transcription and entity extraction engine specialized in separating HUMAN SPEECH from background music, beats, singing, echo, and heavy noise. Listen carefully to the ENTIRE audio file (${fileName}) from start to finish and return ONLY a valid JSON object matching this exact schema (no markdown, no commentary):
 
 {
   "transcript": string,
@@ -148,39 +165,59 @@ export async function POST(request: Request) {
 }
 
 STRICT RULES:
-1. "transcript": Transcribe verbatim ONLY what was actually spoken in the audio. If the audio is silent, unintelligible, or contains only music/noise, state that honestly (e.g., "" or "[No speech detected]") — NEVER invent dialogue, names, order IDs, or sample scripts.
+1. "transcript": Actively ignore background music, drums, instruments, traffic, crowd chatter, echo, and static noise, and transcribe verbatim EVERY spoken word, narration, dialogue, voiceover, or speech underneath the music/noise. NEVER give up and say "music only" or "[No speech detected]" if ANY human speech exists anywhere in the clip! Report music/noise inside "detectedIssues" instead. Return "" ONLY if there is truly ZERO human speech anywhere in the entire recording. NEVER invent dialogue, names, or order IDs.
 2. "segments": List each real spoken turn with approximate timestamps ("00:00", "00:05", etc.), speaker label ("Speaker 1", "Speaker 2", etc.), verbatim "text", and realistic integer "confidence" (0-100). If no speech exists, return [].
 3. "entities": Extract ONLY entities genuinely mentioned in the audio. Any entity NOT explicitly spoken MUST be null (or [] for "items"). NEVER fabricate names like "David Miller" or fake order IDs.
-4. "summary": 1 crisp factual sentence summarizing what the actual audio contains.
-5. "detectedIssues": list real audio quality observations and discrepancies (e.g., "Background hum/noise", "Echo or room reverb", "Low vocal volume", "Clipping/distortion", "Extreme volume swings", "Long silence gaps", "Multiple overlapping speakers", or [] if clean).
+4. "summary": 1 crisp factual sentence summarizing what was actually spoken (and note if background music/noise was present alongside speech).
+5. "detectedIssues": list real audio quality observations and discrepancies (e.g., "Background music present", "Background hum/noise", "Echo or room reverb", "Low vocal volume", "Clipping/distortion", "Extreme volume swings", "Long silence gaps", "Multiple overlapping speakers", or [] if clean).
 6. "accuracy": honest integer 0-100 reflecting intelligibility and transcription confidence.`;
 
+  const vocalRetryPrompt = `A previous fast pass on this audio (${fileName}) failed to capture speech and reported only music/noise. Re-listen intensely to the ENTIRE audio track from 00:00 to the very end. Focus strictly on the human voice frequency band (roughly 120 Hz–4000 Hz) and COMPLETELY IGNORE background music, beats, melodies, instruments, wind, echo, and static noise. Transcribe EVERY spoken word, voiceover, whispered phrase, or dialogue (even if quieter than the music). Return ONLY valid JSON matching this exact schema:
+{
+  "transcript": string,
+  "segments": [{"start": string, "end": string, "speaker": string, "text": string, "confidence": number}],
+  "entities": {"merchant": string|null, "date": string|null, "items": string[], "total": string|null, "orderId": string|null, "email": string|null, "phone": string|null, "personName": string|null},
+  "language": string|null,
+  "speakersCount": number,
+  "summary": string,
+  "detectedIssues": string[],
+  "accuracy": number
+}
+Rules: Transcribe ONLY real heard words (never fabricate). Only return "" if there is genuinely ZERO human voice anywhere in the entire file. Note "Background music present" or noise in "detectedIssues".`;
+
   try {
-    const geminiCall = await callGeminiWithRetryAndFallback({
-      apiKey,
-      primaryModel: AUDIO_MODEL,
-      body: {
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: prompt },
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: base64Data,
+    const runGeminiPass = async (passPrompt: string, primaryModel: string) => {
+      const geminiCall = await callGeminiWithRetryAndFallback({
+        apiKey,
+        primaryModel,
+        body: {
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: passPrompt },
+                {
+                  inline_data: {
+                    mime_type: mimeType,
+                    data: base64Data,
+                  },
                 },
-              },
-            ],
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0,
           },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
         },
-      },
-    });
-    const geminiResponse = geminiCall.response;
-    const modelUsed = geminiCall.modelUsed;
+      });
+      return geminiCall;
+    };
+
+    const geminiCall = await runGeminiPass(prompt, AUDIO_MODEL);
+    let geminiResponse = geminiCall.response;
+    let modelUsed = geminiCall.modelUsed;
+    let usedVocalRetry = false;
 
     if (!geminiResponse.ok) {
       const errorText = await geminiResponse.text();
@@ -209,34 +246,77 @@ STRICT RULES:
       );
     }
 
-    const geminiJson = (await geminiResponse.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
+    const extractParsed = async (res: Response) => {
+      const geminiJson = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{ text?: string }>;
+          };
+        }>;
+      };
+      const rawText =
+        geminiJson.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text ?? "")
+          .join("") ?? "";
+      if (!rawText.trim()) return null;
+      return parseJsonResponse(rawText);
     };
 
-    const rawText =
-      geminiJson.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text ?? "")
-        .join("") ?? "";
-
-    if (!rawText.trim()) {
+    let parsed = await extractParsed(geminiResponse);
+    if (!parsed) {
       return NextResponse.json(
         { error: "Gemini returned an empty response for this audio file." },
         { status: 502 }
       );
     }
 
-    const parsed = parseJsonResponse(rawText);
+    const firstPassTranscript = toNullableString(parsed.transcript) ?? "";
+    const firstPassSegmentsText = Array.isArray(parsed.segments)
+      ? parsed.segments
+          .map((e) => toNullableString((e as Record<string, unknown>)?.text) ?? "")
+          .join(" ")
+          .trim()
+      : "";
+
+    // Automatic Pass 2 vocal-focus retry if Pass 1 bailed out with empty / "music only"
+    if (
+      isNonSpeechMarkerOnly(firstPassTranscript) &&
+      isNonSpeechMarkerOnly(firstPassSegmentsText)
+    ) {
+      try {
+        const retryCall = await runGeminiPass(vocalRetryPrompt, VOCAL_RETRY_MODEL);
+        if (retryCall.response.ok) {
+          const retryParsed = await extractParsed(retryCall.response);
+          if (retryParsed) {
+            const retryTranscript = toNullableString(retryParsed.transcript) ?? "";
+            const retrySegText = Array.isArray(retryParsed.segments)
+              ? retryParsed.segments
+                  .map((e) => toNullableString((e as Record<string, unknown>)?.text) ?? "")
+                  .join(" ")
+                  .trim()
+              : "";
+            if (
+              !isNonSpeechMarkerOnly(retryTranscript) ||
+              !isNonSpeechMarkerOnly(retrySegText)
+            ) {
+              parsed = retryParsed;
+              geminiResponse = retryCall.response;
+              modelUsed = retryCall.modelUsed;
+              usedVocalRetry = true;
+            }
+          }
+        }
+      } catch (retryErr) {
+        console.warn("Vocal-focus retry pass failed:", retryErr);
+      }
+    }
 
     const segments: AudioSegment[] = Array.isArray(parsed.segments)
       ? parsed.segments
           .map((entry) => {
             const obj = (entry ?? {}) as Record<string, unknown>;
             const text = toNullableString(obj.text);
-            if (!text) return null;
+            if (!text || isNonSpeechMarkerOnly(text)) return null;
             return {
               start: toNullableString(obj.start) ?? "00:00",
               end: toNullableString(obj.end) ?? "00:00",
@@ -267,12 +347,13 @@ STRICT RULES:
       personName: toNullableString(rawEntities.personName),
     };
 
-    const transcriptText =
-      toNullableString(parsed.transcript) ??
-      (segments.length > 0
+    const candidateTranscript = toNullableString(parsed.transcript) ?? "";
+    const transcriptText = !isNonSpeechMarkerOnly(candidateTranscript)
+      ? candidateTranscript
+      : segments.length > 0
         ? segments.map((s) => `${s.speaker}: ${s.text}`).join("\n")
-        : "");
-    const noSpeech = !transcriptText.trim();
+        : "";
+    const noSpeech = isNonSpeechMarkerOnly(transcriptText);
     const transcript = noSpeech ? "" : transcriptText;
 
     const detectedIssues = [
@@ -284,9 +365,15 @@ STRICT RULES:
         : []),
     ];
 
+    if (usedVocalRetry) {
+      detectedIssues.push(
+        "Background music/noise detected — recovered speech using a second vocal-focus transcription pass."
+      );
+    }
+
     if (noSpeech) {
       detectedIssues.push(
-        "No readable speech found — the audio file appears to be silent, corrupted, or unreadable."
+        "No readable speech found after dual-pass vocal-focus analysis — the audio appears to be silent, pure music, or unintelligible."
       );
     }
 
@@ -377,7 +464,10 @@ STRICT RULES:
       confidence,
       validation,
       conflicts,
-      evidence,
+      evidence: {
+        ...evidence,
+        vocal_retry_used: usedVocalRetry,
+      },
       detectedFormat: inspection.format,
       mimeTypeUsed: mimeType,
       formatDiscrepancies,
