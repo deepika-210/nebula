@@ -1,0 +1,8 @@
+Employee_ID,Name,Department,Base_Salary,Bonus,Deductions,Printed_Net_Pay,Expected_Note
+EMP-01,Aarav Mehta,Engineering,5200.00,500.00,620.00,5080.00,OK
+EMP-02,Priya Nair,Audio AI,5400.00,400.00,650.00,5150.00,OK
+EMP-03,Deepika Sharma,Vision OCR,5400.00,600.00,680.00,5120.00,MISMATCH (expected 5320.00)
+EMP-04,Rohan Verma,Product,4800.00,300.00,540.00,4560.00,OK
+EMP-05,Sneha Kulkarni,QA,4300.00,250.00,490.00,4360.00,MISMATCH (expected 4060.00)
+EMP-06,Kabir Joshi,DevOps,5100.00,350.00,600.00,4850.00,OK
+SUMMARY,TOTAL,All,30200.00,2400.00,3580.00,28500.00,MISMATCH (expected 29020.00)

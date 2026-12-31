@@ -1,0 +1,9 @@
+Invoice_No,Issue_Date,Client,Line_Items,Subtotal,Tax_10pct,Total,Payment_Status
+INV-4001,2026-10-04,Northwind Retail,OCR Setup & API Integration,4500.00,450.00,4950.00,Paid
+INV-4002,2026-10-11,Beacon Health,Audio Transcription Batch (120h),2800.00,280.00,3080.00,Paid
+INV-4003,2026-10-19,Crest Logistics,Document Verification Pipeline,6200.00,620.00,6820.00,Paid
+INV-4004,2026-11-02,Apex Financial,Quarterly Audit Export Module,3900.00,390.00,4290.00,Overdue
+INV-4005,2026-11-15,Horizon Edu,Student Fee Receipt Scanner,2100.00,210.00,2310.00,Paid
+INV-4006,2026-11-28,Vanguard Media,Podcast Diarization Credits,1750.00,175.00,1925.00,Pending
+INV-4007,2026-12-03,Solstice Foods,Vendor Receipt Digitization,5100.00,510.00,5610.00,Paid
+INV-4008,2026-12-09,Meridian Labs,Custom Schema Validator,3400.00,340.00,3740.00,Pending

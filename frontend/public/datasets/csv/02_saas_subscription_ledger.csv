@@ -1,0 +1,9 @@
+Subscription_ID,Tool,Plan,Seats,Monthly_Cost,Billing_Cycle,Renewal_Date,Owner
+SUB-201,Vercel,Pro,4,80.00,Monthly,2026-12-15,Platform
+SUB-202,MongoDB Atlas,M10 Cluster,1,62.40,Monthly,2026-12-10,Backend
+SUB-203,GitHub,Team,6,24.00,Monthly,2026-12-01,Engineering
+SUB-204,Figma,Professional,3,45.00,Monthly,2026-12-19,Design
+SUB-205,Linear,Standard,6,48.00,Monthly,2026-12-05,Product
+SUB-206,Sentry,Team,1,29.00,Monthly,2026-12-22,QA
+SUB-207,Slack,Pro,8,70.00,Monthly,2026-12-12,Operations
+SUB-208,Google Workspace,Business Standard,8,96.00,Monthly,2026-12-01,IT

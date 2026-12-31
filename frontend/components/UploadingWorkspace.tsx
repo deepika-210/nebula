@@ -26,6 +26,7 @@ import {
   ClipboardPaste,
   Clock,
   CloudUpload,
+  Database,
   Download,
   FileAudio,
   FileSpreadsheet,
@@ -62,6 +63,7 @@ import { RecordDetailModal } from "./RecordDetailModal";
 import { CameraModal } from "./CameraModal";
 import { AudioRecorderModal } from "./AudioRecorderModal";
 import { GoogleDriveModal } from "./GoogleDriveModal";
+import { DatasetPickerModal } from "./DatasetPickerModal";
 import { GoogleIcon } from "./GoogleIcon";
 import { NebulaLogo } from "./NebulaLogo";
 import { useUploadedFiles } from "./UploadedFilesProvider";
@@ -201,6 +203,7 @@ export function UploadingWorkspace() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
   const [driveOpen, setDriveOpen] = useState(false);
+  const [datasetOpen, setDatasetOpen] = useState(false);
 
   const [compressionOpen, setCompressionOpen] = useState(false);
   const [oversizedFile, setOversizedFile] = useState<OversizedFileInfo | null>(
@@ -1032,7 +1035,7 @@ export function UploadingWorkspace() {
         });
       }
 
-      // CSV / other non-image, non-audio, non-PDF files: persist metadata & open /compare?id=...
+      // CSV / other non-image, non-audio, non-PDF files: persist metadata (plus real parsed rows for CSV) & open /compare?id=...
       const isCsv = lower.endsWith(".csv") || lower.endsWith(".tsv");
       const ext = file.name.split(".").pop()?.toUpperCase() || "FILE";
       const detectedType = isCsv ? "csv" : "document";
@@ -1048,15 +1051,67 @@ export function UploadingWorkspace() {
           pipelineLabel: pipelineType,
           progress: 45,
           step: 1,
-          statusLabel: "Saving file metadata to database...",
+          statusLabel: isCsv
+            ? "Parsing CSV rows & headers..."
+            : "Saving file metadata to database...",
         },
         ...prev,
       ]);
 
       try {
+        let csvDetails: Record<string, unknown> = {};
+        let csvSummary = `${file.name} (${sizeLabel}) queued from ${sourceLabel ?? "Local Upload"} via ${pipelineType}. Connect the Python backend to run full ${category.toLowerCase()} processing.`;
+        let csvAvailability = "Metadata Saved";
+        let csvIssues = ["Python audio/PDF pipeline pending"];
+
+        if (isCsv) {
+          const text = await file.text();
+          const lines = text
+            .split(/\r?\n/)
+            .map((l) => l.trimEnd())
+            .filter((l) => l.trim().length > 0);
+          const delimiter = lower.endsWith(".tsv") ? "\t" : ",";
+          const splitRow = (line: string) =>
+            line.split(delimiter).map((cell) => cell.trim());
+          const headers = lines.length > 0 ? splitRow(lines[0]) : [];
+          const dataRows = lines.slice(1).map((line) => {
+            const cells = splitRow(line);
+            const obj: Record<string, string> = {};
+            headers.forEach((h, i) => {
+              obj[h || `col_${i + 1}`] = cells[i] ?? "";
+            });
+            return obj;
+          });
+          const missingCells = dataRows.reduce(
+            (acc, row) =>
+              acc +
+              Object.values(row).filter((v) => v.trim() === "").length,
+            0
+          );
+          csvDetails = {
+            raw_text: lines.join("\n"),
+            raw_lines: lines.map((line, i) => ({
+              line_number: i + 1,
+              page: 1,
+              text: line,
+            })),
+            headers,
+            row_count: dataRows.length,
+            column_count: headers.length,
+            missing_cells: missingCells,
+            rows: dataRows,
+          };
+          csvSummary = `Parsed ${dataRows.length} rows × ${headers.length} columns from ${file.name}${missingCells > 0 ? ` (${missingCells} blank cell${missingCells === 1 ? "" : "s"} detected)` : ""}.`;
+          csvAvailability = `${dataRows.length} rows parsed`;
+          csvIssues =
+            missingCells > 0
+              ? [`${missingCells} blank/missing cell${missingCells === 1 ? "" : "s"} detected`]
+              : [];
+        }
+
         const saved = await persistRecord({
           fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
+          mimeType: file.type || (isCsv ? "text/csv" : "application/octet-stream"),
           fileSize: file.size,
           sizeLabel,
           category,
@@ -1064,20 +1119,23 @@ export function UploadingWorkspace() {
           pipelineType,
           detectedType,
           isDocumentOrReceipt: true,
-          summary: `${file.name} (${sizeLabel}) queued from ${sourceLabel ?? "Local Upload"} via ${pipelineType}. Connect the Python backend to run full ${category.toLowerCase()} processing.`,
-          qualityNotes: "Metadata stored persistently in frontend/data/records.json.",
-          detectedIssues: ["Python audio/PDF pipeline pending"],
-          accuracy: null,
+          summary: csvSummary,
+          qualityNotes: isCsv
+            ? "CSV parsed client-side and stored persistently in MongoDB."
+            : "Metadata stored persistently in MongoDB.",
+          detectedIssues: csvIssues,
+          accuracy: isCsv ? 100 : null,
           processingTime: 0.4,
           status: "Completed",
-          availability: "Metadata Saved",
+          availability: csvAvailability,
           extractedJson: {
             file: file.name,
             source: sourceLabel ?? "Local Upload",
             pipeline: pipelineType,
             size: sizeLabel,
-            mime_type: file.type || `application/${ext.toLowerCase()}`,
-            status: "SAVED_PENDING_PYTHON_API",
+            mime_type: file.type || (isCsv ? "text/csv" : `application/${ext.toLowerCase()}`),
+            status: isCsv ? "CSV_PARSED" : "SAVED_PENDING_PYTHON_API",
+            ...csvDetails,
           },
         });
 
@@ -1393,70 +1451,42 @@ export function UploadingWorkspace() {
       return;
     }
 
-    const sampleMeta =
+    const asset =
       kind === "audio"
         ? {
-            fileName: "sample_interview_clip.wav",
+            url: "/datasets/audio/s2_bwam8s.wav",
+            fileName: "s2_bwam8s.wav",
             mimeType: "audio/wav",
-            sizeLabel: "8.3 MB",
-            category: "Audio" as const,
-            contentType: "Audio / WAV",
-            pipelineType: "Librosa + Faster-Whisper",
-            detectedType: "audio" as const,
-            isDocumentOrReceipt: false,
-            summary:
-              "Sample audio clip queued to preview the Audio comparison workspace.",
-            availability: "Sample Audio",
           }
         : kind === "pdf"
           ? {
-              fileName: "sample_invoice_batch.pdf",
+              url: "/datasets/pdfs/03_multipage_vendor_invoice.pdf",
+              fileName: "03_multipage_vendor_invoice.pdf",
               mimeType: "application/pdf",
-              sizeLabel: "5.6 MB",
-              category: "Documents" as const,
-              contentType: "Document / PDF",
-              pipelineType: "Document Parser + OCR",
-              detectedType: "invoice" as const,
-              isDocumentOrReceipt: true,
-              summary:
-                "Sample multi-page invoice PDF saved to preview the Document comparison view.",
-              availability: "Sample PDF",
             }
           : {
-              fileName: "sample_expenses.csv",
+              url: "/datasets/csv/03_q4_sales_invoices.csv",
+              fileName: "03_q4_sales_invoices.csv",
               mimeType: "text/csv",
-              sizeLabel: "0.4 MB",
-              category: "Documents" as const,
-              contentType: "Table / CSV",
-              pipelineType: "Schema Validator & Table Parser",
-              detectedType: "csv" as const,
-              isDocumentOrReceipt: true,
-              summary:
-                "Sample CSV table saved to the persistent workspace database.",
-              availability: "Sample CSV",
             };
 
     try {
-      const saved = await persistRecord({
-        ...sampleMeta,
-        fileSize: 0,
-        accuracy: null,
-        processingTime: 0.6,
-        status: "Completed",
-        extractedJson: {
-          sample: true,
-          file: sampleMeta.fileName,
-          note: "Sample non-image record; drop a real image for live Gemini Vision analysis.",
-        },
-      });
-      if (saved) {
-        pushToast("success", `Saved sample "${saved.fileName}".`);
-        router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+      pushToast("info", `Loading real sample "${asset.fileName}"...`);
+      const res = await fetch(asset.url);
+      if (!res.ok) {
+        throw new Error(
+          `Could not load sample file (${asset.url}): HTTP ${res.status}`
+        );
       }
+      const blob = await res.blob();
+      const file = new File([blob], asset.fileName, {
+        type: asset.mimeType || blob.type || "application/octet-stream",
+      });
+      await enqueueFiles([file], "Test Dataset");
     } catch (err) {
       pushToast(
         "error",
-        err instanceof Error ? err.message : "Failed to save sample."
+        err instanceof Error ? err.message : "Failed to load real sample file."
       );
     }
   };
@@ -1971,15 +2001,15 @@ export function UploadingWorkspace() {
             </p>
           </div>
 
-          {/* Toggleable Sample Files Popover */}
-          <div className="mt-4 flex justify-center">
+          {/* Toggleable Sample Files Popover + Browse Test Dataset Button */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <div className="relative" ref={presetsRef}>
               <button
                 type="button"
                 onClick={() => setPresetsOpen((prev) => !prev)}
                 aria-expanded={presetsOpen}
                 aria-haspopup="menu"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500/50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400/50 dark:hover:bg-slate-700 dark:hover:text-white"
               >
                 <FlaskConical className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                 Try sample files
@@ -1996,9 +2026,9 @@ export function UploadingWorkspace() {
                   className="absolute left-1/2 z-30 mt-2 w-[min(92vw,340px)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
                 >
                   <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
-                    Test Guardrails &amp; Workflows
+                    Real Test Samples &amp; Guardrails
                   </p>
-                  <div className="focus-group-subtle flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <button
                       type="button"
                       role="menuitem"
@@ -2006,13 +2036,13 @@ export function UploadingWorkspace() {
                         setPresetsOpen(false);
                         void handleSamplePreset("audio");
                       }}
-                      className="flex w-full items-center justify-between rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-left text-xs font-medium text-purple-700 hover:bg-purple-100 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-300"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-left text-xs font-medium text-purple-700 transition-colors hover:bg-purple-100 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-200 dark:hover:bg-purple-500/20"
                     >
                       <span className="flex items-center gap-2">
                         <FileAudio className="h-3.5 w-3.5 shrink-0" />
                         Sample Audio (.wav)
                       </span>
-                      <span className="text-[10.5px] opacity-70">8.3 MB</span>
+                      <span className="text-[10.5px] opacity-80">94 KB</span>
                     </button>
 
                     <button
@@ -2022,13 +2052,13 @@ export function UploadingWorkspace() {
                         setPresetsOpen(false);
                         void handleSamplePreset("pdf");
                       }}
-                      className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20"
                     >
                       <span className="flex items-center gap-2">
                         <FileText className="h-3.5 w-3.5 shrink-0" />
                         Multi-Page Invoice (.pdf)
                       </span>
-                      <span className="text-[10.5px] opacity-70">5.6 MB</span>
+                      <span className="text-[10.5px] opacity-80">14 KB</span>
                     </button>
 
                     <button
@@ -2038,13 +2068,13 @@ export function UploadingWorkspace() {
                         setPresetsOpen(false);
                         void handleSamplePreset("csv");
                       }}
-                      className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
                     >
                       <span className="flex items-center gap-2">
                         <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                         Financial Table (.csv)
                       </span>
-                      <span className="text-[10.5px] opacity-70">0.4 MB</span>
+                      <span className="text-[10.5px] opacity-80">1 KB</span>
                     </button>
 
                     <button
@@ -2054,13 +2084,13 @@ export function UploadingWorkspace() {
                         setPresetsOpen(false);
                         void handleSamplePreset("blocked");
                       }}
-                      className="flex w-full items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20"
                     >
                       <span className="flex items-center gap-2">
                         <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
                         Blocked Test (.exe)
                       </span>
-                      <span className="text-[10.5px] opacity-70">Guardrail</span>
+                      <span className="text-[10.5px] opacity-80">Guardrail</span>
                     </button>
 
                     <button
@@ -2072,18 +2102,44 @@ export function UploadingWorkspace() {
                         setCompressionOpen(true);
                         setPresetsOpen(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20"
                     >
                       <span className="flex items-center gap-2">
                         <Archive className="h-3.5 w-3.5 shrink-0" />
                         Test &gt;25MB File (.pdf)
                       </span>
-                      <span className="text-[10.5px] opacity-70">38.4 MB</span>
+                      <span className="text-[10.5px] opacity-80">38.4 MB</span>
+                    </button>
+
+                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setPresetsOpen(false);
+                        setDatasetOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-left text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:bg-cyan-500/25"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Database className="h-3.5 w-3.5 shrink-0" />
+                        Browse All 40 Samples...
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setDatasetOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 shadow-xs transition-colors hover:border-blue-400 hover:bg-blue-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:border-cyan-400 dark:hover:bg-cyan-500/25 dark:hover:text-white"
+            >
+              <Database className="h-3.5 w-3.5" />
+              Browse Test Dataset (40 Samples)
+            </button>
           </div>
         </div>
       </section>
@@ -2491,6 +2547,14 @@ export function UploadingWorkspace() {
           onSelectFile={(sample) => void handleDriveImport(sample)}
         />
       )}
+
+      <DatasetPickerModal
+        open={datasetOpen}
+        onClose={() => setDatasetOpen(false)}
+        onSelectFile={(file, sourceLabel) =>
+          void enqueueFiles([file], sourceLabel)
+        }
+      />
 
       <CompressionModal
         key={compressionOpen ? oversizedFile?.name ?? "open" : "closed"}

@@ -1,0 +1,9 @@
+Date,Expense_ID,Category,Vendor,Description,Amount,Currency,Status
+2026-11-01,EXP-1001,Rent,Metro Workspace Ltd,Co-working lease - November,2400.00,USD,Paid
+2026-11-03,EXP-1002,Internet,FiberNet Corp,Business fiber 1Gbps,189.50,USD,Paid
+2026-11-06,EXP-1003,Supplies,OfficeDepot,Paper toner and stationery,142.30,USD,Paid
+2026-11-10,EXP-1004,Utilities,City Power Co,Electricity bill October,318.75,USD,Paid
+2026-11-14,EXP-1005,Catering,FreshBean Cafe,Team workshop refreshments,215.00,USD,Paid
+2026-11-18,EXP-1006,Software,CloudDocs Pro,Team PDF suite (8 seats),96.00,USD,Paid
+2026-11-22,EXP-1007,Maintenance,CleanSpace Services,Deep cleaning service,160.00,USD,Pending
+2026-11-25,EXP-1008,Courier,SwiftExpress,Client document shipping,48.20,USD,Paid
