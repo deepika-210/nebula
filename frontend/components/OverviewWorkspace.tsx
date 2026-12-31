@@ -381,7 +381,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
       {/* Compact Live Stats Strip */}
       <section aria-label="Live Platform Metrics" className="mt-8 w-full">
         <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-400/60 hover:shadow-md sm:px-5 sm:py-4 dark:border-slate-700/80 dark:hover:border-cyan-400/50">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
               <Activity className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
               <span className="truncate">Files Processed</span>
@@ -396,7 +396,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/60 hover:shadow-md sm:px-5 sm:py-4 dark:border-slate-700/80 dark:hover:border-emerald-400/50">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
               <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               <span className="truncate">Avg. Confidence</span>
@@ -413,7 +413,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-purple-400/60 hover:shadow-md sm:px-5 sm:py-4 dark:border-slate-700/80 dark:hover:border-purple-400/50">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
               <Clock className="h-3.5 w-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
               <span className="truncate">Avg. Process Time</span>
@@ -430,7 +430,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             </p>
           </div>
 
-          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left sm:px-5 sm:py-4 dark:border-slate-700/80">
+          <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/60 hover:shadow-md sm:px-5 sm:py-4 dark:border-slate-700/80 dark:hover:border-amber-400/50">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
               <FileStack className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               <span className="truncate">Supported Formats</span>

@@ -1841,25 +1841,37 @@ export function UploadingWorkspace() {
             <span className="mr-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               Extraction Profile:
             </span>
-            <div className="focus-group-subtle flex flex-wrap items-center gap-2">
-              {EXTRACTION_PROFILE_CONFIGS.map((profile) => {
+            <div className="flex flex-wrap items-center gap-2">
+              {EXTRACTION_PROFILE_CONFIGS.map((profile, idx) => {
                 const Icon = PROFILE_ICONS[profile.id];
                 const isSelected = selectedProfile === profile.id;
+                const alignRight = idx >= EXTRACTION_PROFILE_CONFIGS.length - 1;
                 return (
-                  <button
-                    key={profile.id}
-                    type="button"
-                    onClick={() => setSelectedProfile(profile.id)}
-                    title={profile.routeSummary}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                      isSelected
-                        ? "border-blue-300 bg-blue-50 text-blue-700 shadow-xs dark:border-blue-500/50 dark:bg-blue-500/15 dark:text-blue-300"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {profile.label}
-                  </button>
+                  <div key={profile.id} className="group relative">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfile(profile.id)}
+                      aria-pressed={isSelected}
+                      aria-describedby={`profile-tooltip-${profile.id}`}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:outline-none ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-100 text-blue-900 shadow-xs dark:border-blue-400 dark:bg-blue-600/30 dark:text-white"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-slate-950 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:border-cyan-400/50 dark:hover:bg-slate-700/80 dark:hover:text-white"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      {profile.label}
+                    </button>
+                    <div
+                      id={`profile-tooltip-${profile.id}`}
+                      role="tooltip"
+                      className={`pointer-events-none invisible absolute bottom-full z-50 mb-2 w-max max-w-[260px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug font-normal text-slate-100 opacity-0 shadow-xl transition-opacity duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 ${
+                        alignRight ? "right-0" : "left-0"
+                      }`}
+                    >
+                      {profile.routeSummary}
+                    </div>
+                  </div>
                 );
               })}
             </div>
