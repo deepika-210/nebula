@@ -14,12 +14,10 @@ import { useRouter } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
 import {
   AlertCircle,
-  Archive,
   BarChart3,
   Camera,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -28,11 +26,8 @@ import {
   CloudUpload,
   Database,
   Download,
-  FileAudio,
-  FileSpreadsheet,
   FileText,
   Files,
-  FlaskConical,
   HardDrive,
   Info,
   Loader2,
@@ -49,7 +44,6 @@ import {
 } from "lucide-react";
 import {
   buildOversizedInfo,
-  DEFAULT_OVERSIZED_DEMO,
   EXTRACTION_PROFILE_CONFIGS,
   formatBytesToMB,
   type DriveSampleFile,
@@ -164,7 +158,6 @@ export function UploadingWorkspace() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const { saveImageFile, removePreview } = useUploadedFiles();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const presetsRef = useRef<HTMLDivElement>(null);
   const idCounterRef = useRef(1);
   const batchQueueRef = useRef<Array<{ file: File; sourceLabel?: string }>>([]);
   const isBatchRunningRef = useRef(false);
@@ -173,7 +166,6 @@ export function UploadingWorkspace() {
   const [selectedProfile, setSelectedProfile] =
     useState<ExtractionProfileId>("auto");
   const [isDragging, setIsDragging] = useState(false);
-  const [presetsOpen, setPresetsOpen] = useState(false);
   const [notice, setNotice] = useState<ToastItem | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -271,21 +263,6 @@ export function UploadingWorkspace() {
       active = false;
     };
   }, [isAuthenticated, pushToast]);
-
-  useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      if (
-        presetsRef.current &&
-        !presetsRef.current.contains(event.target as Node)
-      ) {
-        setPresetsOpen(false);
-      }
-    }
-    if (presetsOpen) {
-      document.addEventListener("mousedown", handleOutsideClick);
-    }
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [presetsOpen]);
 
   const persistRecord = useCallback(
     async (payload: Record<string, unknown>): Promise<DbRecord | null> => {
@@ -1439,58 +1416,6 @@ export function UploadingWorkspace() {
     }
   };
 
-  const handleSamplePreset = async (
-    kind: "audio" | "pdf" | "csv" | "blocked"
-  ) => {
-    if (kind === "blocked") {
-      await recordBlockedFile(
-        "untrusted_installer.exe",
-        3.2 * 1024 * 1024,
-        "Unsupported/executable MIME type blocked"
-      );
-      return;
-    }
-
-    const asset =
-      kind === "audio"
-        ? {
-            url: "/datasets/audio/s2_bwam8s.wav",
-            fileName: "s2_bwam8s.wav",
-            mimeType: "audio/wav",
-          }
-        : kind === "pdf"
-          ? {
-              url: "/datasets/pdfs/03_multipage_vendor_invoice.pdf",
-              fileName: "03_multipage_vendor_invoice.pdf",
-              mimeType: "application/pdf",
-            }
-          : {
-              url: "/datasets/csv/03_q4_sales_invoices.csv",
-              fileName: "03_q4_sales_invoices.csv",
-              mimeType: "text/csv",
-            };
-
-    try {
-      pushToast("info", `Loading real sample "${asset.fileName}"...`);
-      const res = await fetch(asset.url);
-      if (!res.ok) {
-        throw new Error(
-          `Could not load sample file (${asset.url}): HTTP ${res.status}`
-        );
-      }
-      const blob = await res.blob();
-      const file = new File([blob], asset.fileName, {
-        type: asset.mimeType || blob.type || "application/octet-stream",
-      });
-      await enqueueFiles([file], "Test Dataset");
-    } catch (err) {
-      pushToast(
-        "error",
-        err instanceof Error ? err.message : "Failed to load real sample file."
-      );
-    }
-  };
-
   const handleUploadCompressed = async (info: OversizedFileInfo) => {
     setCompressionOpen(false);
     const sourceFile = oversizedSourceFileRef.current;
@@ -2001,137 +1926,8 @@ export function UploadingWorkspace() {
             </p>
           </div>
 
-          {/* Toggleable Sample Files Popover + Browse Test Dataset Button */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-            <div className="relative" ref={presetsRef}>
-              <button
-                type="button"
-                onClick={() => setPresetsOpen((prev) => !prev)}
-                aria-expanded={presetsOpen}
-                aria-haspopup="menu"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400/50 dark:hover:bg-slate-700 dark:hover:text-white"
-              >
-                <FlaskConical className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                Try sample files
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-                    presetsOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-
-              {presetsOpen && (
-                <div
-                  role="menu"
-                  className="absolute left-1/2 z-30 mt-2 w-[min(92vw,340px)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
-                    Real Test Samples &amp; Guardrails
-                  </p>
-                  <div className="flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("audio");
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-left text-xs font-medium text-purple-700 transition-colors hover:bg-purple-100 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-200 dark:hover:bg-purple-500/20"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileAudio className="h-3.5 w-3.5 shrink-0" />
-                        Sample Audio (.wav)
-                      </span>
-                      <span className="text-[10.5px] opacity-80">94 KB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("pdf");
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileText className="h-3.5 w-3.5 shrink-0" />
-                        Multi-Page Invoice (.pdf)
-                      </span>
-                      <span className="text-[10.5px] opacity-80">14 KB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("csv");
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-                        Financial Table (.csv)
-                      </span>
-                      <span className="text-[10.5px] opacity-80">1 KB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("blocked");
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                        Blocked Test (.exe)
-                      </span>
-                      <span className="text-[10.5px] opacity-80">Guardrail</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        oversizedSourceFileRef.current = null;
-                        setOversizedFile(DEFAULT_OVERSIZED_DEMO);
-                        setCompressionOpen(true);
-                        setPresetsOpen(false);
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200 dark:hover:bg-indigo-500/20"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Archive className="h-3.5 w-3.5 shrink-0" />
-                        Test &gt;25MB File (.pdf)
-                      </span>
-                      <span className="text-[10.5px] opacity-80">38.4 MB</span>
-                    </button>
-
-                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        setDatasetOpen(true);
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-left text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:bg-cyan-500/25"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Database className="h-3.5 w-3.5 shrink-0" />
-                        Browse All 40 Samples...
-                      </span>
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
+          {/* Browse Test Dataset Button */}
+          <div className="mt-4 flex justify-center">
             <button
               type="button"
               onClick={() => setDatasetOpen(true)}
