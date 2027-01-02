@@ -380,7 +380,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
     <>
       {/* Compact Live Stats Strip */}
       <section aria-label="Live Platform Metrics" className="mt-8 w-full">
-        <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+        <div className="focus-blur-group grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
           <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-400/60 hover:shadow-md sm:px-5 sm:py-4 dark:border-slate-700/80 dark:hover:border-cyan-400/50">
             <div className="flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
               <Activity className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -476,7 +476,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+          <div className="focus-blur-group grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
             <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-4 py-3.5 dark:border-emerald-500/25 dark:bg-emerald-500/10">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-300">
@@ -601,7 +601,7 @@ export function OverviewWorkspace({ children }: { children?: ReactNode }) {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
+        <div className="focus-blur-group grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
           {/* Receipt OCR Teaser */}
           <div className="nebula-card-grid rounded-2xl border border-slate-200/90 p-4 sm:p-5 dark:border-slate-700/80">
             <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">

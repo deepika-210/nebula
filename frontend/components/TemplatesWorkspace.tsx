@@ -192,7 +192,7 @@ export function TemplatesWorkspace() {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+      <div className="focus-blur-group grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         <div className="nebula-card-grid rounded-2xl border border-slate-200/90 px-4 py-3.5 dark:border-slate-700/80">
           <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400">
             Total Templates
@@ -266,7 +266,7 @@ export function TemplatesWorkspace() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="focus-blur-group grid grid-cols-1 gap-5 lg:grid-cols-2">
           {templates.map((tpl) => {
             const isActive = tpl.status?.toUpperCase() === "ACTIVE";
             const rules = Object.entries(tpl.field_rules ?? {});

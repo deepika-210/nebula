@@ -42,7 +42,6 @@ import {
 } from "@/lib/pdfPageRenderer";
 import { getPdfBlob, savePdfBlob } from "@/lib/pdfBlobStore";
 import { useUploadedFiles } from "./UploadedFilesProvider";
-import { PdfPipelineFlowchart } from "./PdfPipelineFlowchart";
 import {
   getIssueResolutionStatus,
   type PdfIssueType,
@@ -1055,7 +1054,7 @@ export function ComparePdfTab({
                 Clear pinpoint
               </button>
             )}
-            <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+            <div className="focus-blur-group inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setBeforeViewMode("raw")}
@@ -1410,7 +1409,7 @@ export function ComparePdfTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+                <div className="focus-blur-group inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
                   <button
                     type="button"
                     onClick={() => setAfterPreviewMode("clear")}
@@ -1684,7 +1683,7 @@ export function ComparePdfTab({
               <h3 className="text-sm font-bold tracking-wide text-slate-800 uppercase dark:text-slate-100">
                 Basic Document Info
               </h3>
-              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
+              <div className="focus-blur-group inline-flex rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setInfoViewMode("info")}
@@ -2001,7 +2000,7 @@ export function ComparePdfTab({
 
         {/* Clean Action Bar Below 2-Column Grid */}
         <div className="nebula-card-grid flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/90 px-6 py-4 sm:flex-row sm:items-center dark:border-slate-700/80">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="focus-blur-group flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void handleCopyJson()}
@@ -2057,11 +2056,6 @@ export function ComparePdfTab({
           </button>
         </div>
       </section>
-
-      {/* =================================================================== */}
-      {/* SECTION 3: DYNAMIC 5-STAGE PIPELINE FLOWCHART                       */}
-      {/* =================================================================== */}
-      <PdfPipelineFlowchart record={record} />
     </div>
   );
 }

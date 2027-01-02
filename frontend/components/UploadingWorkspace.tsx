@@ -1805,7 +1805,7 @@ export function UploadingWorkspace() {
       {/* KPI Strip — strictly computed from persistent database */}
       <section
         aria-label="Workspace Key Metrics"
-        className="focus-group grid grid-cols-1 gap-4 sm:grid-cols-3"
+        className="focus-blur-group grid grid-cols-1 gap-4 sm:grid-cols-3"
       >
         <div className="nebula-card-grid flex items-center gap-4 rounded-2xl border border-slate-200/90 px-5 py-4 dark:border-slate-700/80">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-400">
@@ -1862,7 +1862,7 @@ export function UploadingWorkspace() {
             <span className="mr-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               Extraction Profile:
             </span>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="focus-blur-group flex flex-wrap items-center gap-2">
               {EXTRACTION_PROFILE_CONFIGS.map((profile, idx) => {
                 const Icon = PROFILE_ICONS[profile.id];
                 const isSelected = selectedProfile === profile.id;
@@ -1993,7 +1993,7 @@ export function UploadingWorkspace() {
           </div>
 
           {/* Browse Test Dataset & Dynamic Templates Buttons */}
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="focus-blur-group mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={() => setDatasetOpen(true)}
@@ -2168,7 +2168,7 @@ export function UploadingWorkspace() {
               />
             </div>
 
-            <div className="focus-group-subtle flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+            <div className="focus-blur-group flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
               {FILTER_TABS.map((tab) => {
                 const isActive = activeFilter === tab;
                 const count =
