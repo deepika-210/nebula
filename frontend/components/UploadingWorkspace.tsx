@@ -2063,10 +2063,16 @@ export function UploadingWorkspace() {
 
       {/* Stored Database Datasets & Processed Files Table */}
       <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
-        <div className="border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
           <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
             Stored Database Datasets &amp; Processed Files
           </h2>
+          <Link
+            href="/templates"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400/60 dark:hover:text-cyan-300"
+          >
+            Dynamic Templates &rarr;
+          </Link>
         </div>
 
         {/* Filter & Export Toolbar */}
@@ -2202,9 +2208,38 @@ export function UploadingWorkspace() {
                         {record.contentType}
                       </td>
                       <td className="px-3 py-3">
-                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                          {record.detectedType.replaceAll("_", " ")}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                            {record.detectedType.replaceAll("_", " ")}
+                          </span>
+                          {(() => {
+                            const meta = record.extractedJson ?? {};
+                            const rawStatus =
+                              typeof meta.template_status === "string"
+                                ? meta.template_status
+                                : typeof meta.templateStatus === "string"
+                                  ? meta.templateStatus
+                                  : null;
+                            const reused =
+                              meta.template_reused === true ||
+                              meta.templateReused === true;
+                            if (!rawStatus && !reused) return null;
+                            const upper = (rawStatus ?? "").toUpperCase();
+                            const badgeClass =
+                              upper === "ACTIVE"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                : upper === "DRAFT"
+                                  ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
+                                  : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300";
+                            return (
+                              <span
+                                className={`inline-flex rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badgeClass}`}
+                              >
+                                {reused ? "Reused" : upper}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
                       <td className="px-3 py-3 text-slate-700 dark:text-slate-200">
                         <div>

@@ -1,0 +1,8 @@
+SKYLINE CLOUD SYSTEMS
+Tax Invoice
+Invoice No: SKY-2026-5518
+Client: NEXORA Technologies Pvt. Ltd.
+Issue Date: 2026-12-01
+Due Date: 2026-12-21
+Subtotal: $600.00
+Total Due: $660.00
