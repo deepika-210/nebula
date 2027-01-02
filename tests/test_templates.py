@@ -19,8 +19,11 @@ from templates import (
     clear_ollama_health_cache,
     compute_layout_signature,
     extract_document_structure,
+    is_circuit_open,
     load_store,
+    lookup_template_by_hash,
     process_document,
+    reset_circuit_breakers,
     save_store,
     trim_text_for_llm,
     verify_template_rules,
@@ -39,6 +42,103 @@ def _sample_doc(inv_no: str, total: str, date_str: str = "2026-12-10") -> str:
 
 
 class TestDynamicTemplates(unittest.TestCase):
+    def setUp(self) -> None:
+        reset_circuit_breakers()
+        clear_ollama_health_cache()
+
+    def tearDown(self) -> None:
+        reset_circuit_breakers()
+        clear_ollama_health_cache()
+
+    def test_o1_hash_lookup_hits_without_difflib(self) -> None:
+        doc = _sample_doc("AF-123", "500.00")
+        struct = extract_document_structure(doc)
+        sig = compute_layout_signature(struct["headings"], struct["labels"])
+        tpl = {
+            "template_id": "tpl_hash_fast",
+            "status": "ACTIVE",
+            "headings": struct["headings"],
+            "labels": struct["labels"],
+            "layout_signature": sig,
+            "field_rules": {"invoice_no": {"source_label": "Invoice No", "type": "string"}},
+        }
+        hit = lookup_template_by_hash(struct["headings"], struct["labels"], [tpl])
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["template_id"], "tpl_hash_fast")
+
+    def test_concurrent_uploads_dedupe_lock_calls_llm_once(self) -> None:
+        import threading
+        import time as _time
+
+        calls = 0
+        lock = threading.Lock()
+
+        def slow_ollama(_raw: str) -> dict:
+            nonlocal calls
+            _time.sleep(0.05)
+            with lock:
+                calls += 1
+            return {
+                "template_id": "tpl_concurrent_test",
+                "headings": ["ACME FREIGHT LOGISTICS", "Commercial Shipping Invoice"],
+                "labels": ["Invoice No", "Issue Date", "Customer", "Amount Due"],
+                "field_rules": {
+                    "invoice_no": {"source_label": "Invoice No", "type": "string"},
+                    "total": {"source_label": "Amount Due", "type": "number"},
+                },
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "store.json"
+            results: list[dict] = []
+            res_lock = threading.Lock()
+
+            def worker(idx: int) -> None:
+                r = process_document(
+                    _sample_doc(f"AF-{idx}", f"{100 + idx}.00"),
+                    source_name=f"c_{idx}.txt",
+                    store_path=store_path,
+                    ollama_fn=slow_ollama,
+                )
+                with res_lock:
+                    results.append(r)
+
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+            self.assertEqual(calls, 1)
+            self.assertEqual(len(load_store(store_path)), 1)
+            self.assertEqual(len(results), 6)
+
+    def test_circuit_breaker_skips_after_first_failure(self) -> None:
+        calls = 0
+
+        def failing_ollama(_raw: str) -> dict:
+            nonlocal calls
+            calls += 1
+            raise urllib.error.URLError("down")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "store.json"
+            process_document(
+                _sample_doc("AF-1", "10.00"),
+                store_path=store_path,
+                gemini_api_key="",
+                ollama_fn=failing_ollama,
+            )
+            self.assertTrue(is_circuit_open("ollama"))
+            # Second distinct layout must skip Ollama immediately (circuit open)
+            process_document(
+                "BETA CORP\nOther Invoice\nBill No: B-99\nAmount: 45.00\n",
+                store_path=store_path,
+                gemini_api_key="",
+                ollama_fn=failing_ollama,
+            )
+            self.assertEqual(calls, 1)
+
     def test_80_docs_create_only_one_draft(self) -> None:
         calls = 0
 

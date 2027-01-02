@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-02T08:20:50.783116+00:00",
+  "generated_at": "2027-01-02T08:26:18.255368+00:00",
   "total_samples": 45,
   "total_fields": 215,
   "correct_fields": 124,
@@ -955,8 +955,8 @@
       "error_category": "False alarm"
     }
   ],
-  "elapsed_ms": 626.87,
-  "avg_latency_ms": 13.93,
+  "elapsed_ms": 207.93,
+  "avg_latency_ms": 4.62,
   "track_summary": {
     "audio": {
       "samples": 15,

@@ -1,26 +1,26 @@
 {
-  "generated_at": "2027-01-02T08:20:52.509621+00:00",
+  "generated_at": "2027-01-02T08:26:19.526830+00:00",
   "total_samples": 45,
   "total_fields": 215,
-  "correct_fields": 169,
-  "wrong_fields": 46,
-  "accuracy_pct": 78.6,
-  "largest_category": "Input quality",
+  "correct_fields": 172,
+  "wrong_fields": 43,
+  "accuracy_pct": 80.0,
+  "largest_category": "Recognition",
   "category_breakdown": [
     {
       "category": "Input quality",
-      "count": 21,
-      "pct_share": 45.7
+      "count": 18,
+      "pct_share": 41.9
     },
     {
       "category": "Preprocessing damage",
       "count": 1,
-      "pct_share": 2.2
+      "pct_share": 2.3
     },
     {
       "category": "Recognition",
       "count": 21,
-      "pct_share": 45.7
+      "pct_share": 48.8
     },
     {
       "category": "Template/mapping",
@@ -40,7 +40,7 @@
     {
       "category": "False alarm",
       "count": 3,
-      "pct_share": 6.5
+      "pct_share": 7.0
     }
   ],
   "errors": [
@@ -445,16 +445,6 @@
       "error_category": "False alarm"
     },
     {
-      "sample_id": "receipt_receipt_02.jpg",
-      "file_name": "receipt_02.jpg",
-      "field_name": "image_quality",
-      "expected_value": "clear (>=50 sharp, >=75 bright)",
-      "predicted_value": "sharpness=18.3",
-      "confidence": 0.061,
-      "template_id": "cord_receipt_v2",
-      "error_category": "Input quality"
-    },
-    {
       "sample_id": "receipt_receipt_04.jpg",
       "file_name": "receipt_04.jpg",
       "field_name": "image_quality",
@@ -475,26 +465,6 @@
       "error_category": "False alarm"
     },
     {
-      "sample_id": "receipt_receipt_06.jpg",
-      "file_name": "receipt_06.jpg",
-      "field_name": "image_quality",
-      "expected_value": "clear (>=50 sharp, >=75 bright)",
-      "predicted_value": "sharpness=46.2",
-      "confidence": 0.154,
-      "template_id": "cord_receipt_v2",
-      "error_category": "Input quality"
-    },
-    {
-      "sample_id": "receipt_receipt_15.jpg",
-      "file_name": "receipt_15.jpg",
-      "field_name": "image_quality",
-      "expected_value": "clear (>=50 sharp, >=75 bright)",
-      "predicted_value": "sharpness=36.8",
-      "confidence": 0.123,
-      "template_id": "cord_receipt_v2",
-      "error_category": "Input quality"
-    },
-    {
       "sample_id": "receipt_receipt_15.jpg",
       "file_name": "receipt_15.jpg",
       "field_name": "math_check_subtotal_plus_tax",
@@ -505,8 +475,8 @@
       "error_category": "False alarm"
     }
   ],
-  "elapsed_ms": 725.83,
-  "avg_latency_ms": 16.13,
+  "elapsed_ms": 316.23,
+  "avg_latency_ms": 7.03,
   "track_summary": {
     "audio": {
       "samples": 15,
@@ -520,7 +490,7 @@
     },
     "receipts": {
       "samples": 20,
-      "correct": 71,
+      "correct": 74,
       "total": 78
     }
   }

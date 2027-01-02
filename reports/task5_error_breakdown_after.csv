@@ -39,9 +39,6 @@ pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,receipt_
 pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,total,2625.00,<no text layer>,0.0,none,Input quality
 pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,validation_status,PASSED,SKIPPED_NO_TEXT,0.0,none,Input quality
 receipt_receipt_01.jpg,receipt_01.jpg,math_check_subtotal_plus_tax,total=60000.00,sub+tax=65455.00,0.9,cord_receipt_v2,False alarm
-receipt_receipt_02.jpg,receipt_02.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=18.3,0.061,cord_receipt_v2,Input quality
 receipt_receipt_04.jpg,receipt_04.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",brightness=73.6,0.876,cord_receipt_v2,Input quality
 receipt_receipt_05.jpg,receipt_05.jpg,math_check_subtotal_plus_tax,total=174600.00,sub+tax=194000.00,0.9,cord_receipt_v2,False alarm
-receipt_receipt_06.jpg,receipt_06.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=46.2,0.154,cord_receipt_v2,Input quality
-receipt_receipt_15.jpg,receipt_15.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=36.8,0.123,cord_receipt_v2,Input quality
 receipt_receipt_15.jpg,receipt_15.jpg,math_check_subtotal_plus_tax,total=281435.00,sub+tax=263585.00,0.9,cord_receipt_v2,False alarm

@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -43,9 +44,88 @@ DEFAULT_MATCH_THRESHOLD = 0.72
 DEFAULT_LABEL_VERIFY_THRESHOLD = 0.78
 OLLAMA_HEALTH_CACHE_TTL_SECONDS = 45.0
 OLLAMA_HEALTH_TIMEOUT_SECONDS = 1.5
+CIRCUIT_BREAKER_TTL_SECONDS = 60.0
 
 _OLLAMA_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
 _STORE_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
+_LLM_CIRCUIT_OPEN_UNTIL: dict[str, float] = {}
+_LAYOUT_LOCKS: dict[str, threading.Lock] = {}
+_LAYOUT_LOCKS_GUARD = threading.Lock()
+
+
+def _get_layout_lock(layout_sig: str) -> threading.Lock:
+    """Return a per-fingerprint lock so concurrent unseen uploads call LLM once."""
+    with _LAYOUT_LOCKS_GUARD:
+        lock = _LAYOUT_LOCKS.get(layout_sig)
+        if lock is None:
+            lock = threading.Lock()
+            _LAYOUT_LOCKS[layout_sig] = lock
+        return lock
+
+
+def is_circuit_open(provider: str) -> bool:
+    """Return True if the 60s circuit breaker is open for ``provider``."""
+    until = _LLM_CIRCUIT_OPEN_UNTIL.get(provider, 0.0)
+    return time.monotonic() < until
+
+
+def open_circuit(provider: str, ttl_seconds: float = CIRCUIT_BREAKER_TTL_SECONDS) -> None:
+    """Trip the circuit breaker for ``provider`` for ``ttl_seconds`` (default 60s)."""
+    _LLM_CIRCUIT_OPEN_UNTIL[provider] = time.monotonic() + ttl_seconds
+
+
+def reset_circuit_breakers() -> None:
+    """Reset all LLM circuit breakers (useful in tests)."""
+    _LLM_CIRCUIT_OPEN_UNTIL.clear()
+
+
+def compute_heading_hash(headings: list[str]) -> str:
+    """Deterministic O(1) SHA-256 hash on normalized document headings."""
+    norm = "|".join(sorted(_normalize_token(h) for h in headings[:3] if h and h.strip()))
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def lookup_template_by_hash(
+    headings: list[str],
+    labels: list[str],
+    templates: list[dict[str, Any]],
+    *,
+    include_drafts: bool = True,
+) -> dict[str, Any] | None:
+    """O(1) dict lookup by SHA-256 layout signature (or heading hash) before difflib."""
+    doc_sig = compute_layout_signature(headings, labels)
+    heading_sig = compute_heading_hash(headings)
+
+    active_by_sig: dict[str, dict[str, Any]] = {}
+    draft_by_sig: dict[str, dict[str, Any]] = {}
+    active_by_heading: dict[str, dict[str, Any]] = {}
+
+    for tpl in templates:
+        status = str(tpl.get("status") or "").upper()
+        if status == "PENDING_TEMPLATE":
+            continue
+        sig = str(tpl.get("layout_signature") or "")
+        h_sig = str(tpl.get("heading_hash") or compute_heading_hash(tpl.get("headings") or []))
+        if status == "ACTIVE":
+            if sig:
+                active_by_sig[sig] = tpl
+            if h_sig:
+                active_by_heading[h_sig] = tpl
+        elif status == "DRAFT" and include_drafts and sig:
+            draft_by_sig[sig] = tpl
+
+    if doc_sig in active_by_sig:
+        return active_by_sig[doc_sig]
+    if include_drafts and doc_sig in draft_by_sig:
+        return draft_by_sig[doc_sig]
+    # Heading hash fast-path only if labels overlap sensibly (>= 50% of template labels)
+    if heading_sig in active_by_heading and labels:
+        cand = active_by_heading[heading_sig]
+        tpl_norm = {_normalize_token(l) for l in cand.get("labels", []) if l}
+        doc_norm = {_normalize_token(l) for l in labels if l}
+        if tpl_norm and len(tpl_norm & doc_norm) / len(tpl_norm) >= 0.5:
+            return cand
+    return None
 
 # Lightweight local label-alias dictionary so common synonym variations match
 # locally without invoking Ollama or Gemini.
@@ -472,6 +552,16 @@ def match_template(
     templates = store if store is not None else load_store(store_path)
     struct = extract_document_structure(raw_text)
     doc_sig = compute_layout_signature(struct["headings"], struct["labels"])
+
+    # O(1) SHA-256 hash lookup BEFORE difflib fuzzy matching
+    exact_hit = lookup_template_by_hash(
+        struct["headings"],
+        struct["labels"],
+        templates,
+        include_drafts=include_drafts,
+    )
+    if exact_hit is not None:
+        return exact_hit, 1.0
 
     best_active: tuple[dict[str, Any] | None, float] = (None, 0.0)
     best_draft: tuple[dict[str, Any] | None, float] = (None, 0.0)
@@ -1013,36 +1103,42 @@ def draft_template_with_llm(
     ollama_error: str | None = None
     gemini_error: str | None = None
 
-    # 1. Try Ollama first when provider is `auto` or `ollama`
+    # 1. Try Ollama first when provider is `auto` or `ollama` (with 60s circuit breaker)
     if provider in {"auto", "ollama"}:
-        try:
-            proposal = (
-                ollama_fn(raw_text)
-                if ollama_fn is not None
-                else _default_ollama_call(
-                    raw_text,
-                    ollama_host=host,
-                    ollama_url=ollama_url,
-                    model=o_model,
-                    timeout=timeout,
+        if is_circuit_open("ollama"):
+            ollama_error = "Ollama circuit breaker open (60s cooldown)."
+        else:
+            try:
+                proposal = (
+                    ollama_fn(raw_text)
+                    if ollama_fn is not None
+                    else _default_ollama_call(
+                        raw_text,
+                        ollama_host=host,
+                        ollama_url=ollama_url,
+                        model=o_model,
+                        timeout=min(timeout, 8.0),
+                    )
                 )
-            )
-            created_by = "ollama"
-        except (
-            urllib.error.URLError,
-            ConnectionError,
-            TimeoutError,
-            OSError,
-            json.JSONDecodeError,
-            ValueError,
-        ) as exc:
-            ollama_error = str(exc)
+                created_by = "ollama"
+            except (
+                urllib.error.URLError,
+                ConnectionError,
+                TimeoutError,
+                OSError,
+                json.JSONDecodeError,
+                ValueError,
+            ) as exc:
+                ollama_error = str(exc)
+                open_circuit("ollama")
 
     # 2. Fallback to Gemini API when Ollama failed (in auto mode) or provider == gemini
     if proposal is None and (
         provider == "gemini" or (provider == "auto" and g_key)
     ):
-        if not g_key and gemini_fn is None:
+        if is_circuit_open("gemini"):
+            gemini_error = "Gemini circuit breaker open (60s cooldown)."
+        elif not g_key and gemini_fn is None:
             gemini_error = "GEMINI_API_KEY is not configured."
         else:
             try:
@@ -1057,7 +1153,7 @@ def draft_template_with_llm(
                         raw_text,
                         api_key=g_key,
                         model=g_model,
-                        timeout=max(timeout, 15.0),
+                        timeout=min(max(timeout, 8.0), 15.0),
                     )
                 )
                 created_by = "gemini"
@@ -1071,6 +1167,7 @@ def draft_template_with_llm(
                 RuntimeError,
             ) as exc:
                 gemini_error = str(exc)
+                open_circuit("gemini")
 
     # 3. Graceful offline handling if neither engine succeeded
     if proposal is None or created_by is None:
@@ -1181,176 +1278,181 @@ def process_document(
     a single ``DRAFT`` template (incrementing ``reused_count``) instead of
     invoking Ollama once per document.
     """
-    templates = load_store(store_path)
     struct = extract_document_structure(raw_text)
     doc_sig = compute_layout_signature(struct["headings"], struct["labels"])
 
-    # 1. Check ACTIVE templates first via difflib
-    matched, score = match_template(
-        raw_text,
-        templates,
-        threshold=threshold,
-        include_drafts=False,
-    )
-    if matched is not None:
-        matched["reused_count"] = int(matched.get("reused_count", 0)) + 1
-        verification = verify_template_rules(matched, raw_text)
-        save_store(templates, store_path)
-        return {
-            "action": "MATCHED_ACTIVE",
-            "template_id": matched["template_id"],
-            "status": "ACTIVE",
-            "match_score": score,
-            "reused_count": matched["reused_count"],
-            "layout_signature": matched.get("layout_signature"),
-            "verification": verification,
-        }
+    # In-memory deduplication lock keyed by layout fingerprint so concurrent
+    # uploads of the same unseen layout trigger only 1 LLM draft call.
+    with _get_layout_lock(doc_sig):
+        templates = load_store(store_path)
 
-    # 2. Deduplicate / reuse existing DRAFT template before calling Ollama
-    for tpl in templates:
-        if (
-            str(tpl.get("status") or "").upper() == "DRAFT"
-            and tpl.get("layout_signature") == doc_sig
-        ):
-            tpl["reused_count"] = int(tpl.get("reused_count", 0)) + 1
-            verification = verify_template_rules(tpl, raw_text)
+        # 1. Check ACTIVE templates first (O(1) hash fast-path, then difflib)
+        matched, score = match_template(
+            raw_text,
+            templates,
+            threshold=threshold,
+            include_drafts=False,
+        )
+        if matched is not None:
+            matched["reused_count"] = int(matched.get("reused_count", 0)) + 1
+            verification = verify_template_rules(matched, raw_text)
             save_store(templates, store_path)
             return {
-                "action": "REUSED_DRAFT",
-                "template_id": tpl["template_id"],
-                "status": "DRAFT",
-                "match_score": 1.0,
-                "reused_count": tpl["reused_count"],
-                "layout_signature": doc_sig,
+                "action": "MATCHED_ACTIVE",
+                "template_id": matched["template_id"],
+                "status": "ACTIVE",
+                "match_score": score,
+                "reused_count": matched["reused_count"],
+                "layout_signature": matched.get("layout_signature"),
                 "verification": verification,
             }
 
-    draft_match, draft_score = match_template(
-        raw_text,
-        [t for t in templates if str(t.get("status") or "").upper() == "DRAFT"],
-        threshold=threshold,
-        include_drafts=True,
-    )
-    if draft_match is not None:
-        draft_match["reused_count"] = int(draft_match.get("reused_count", 0)) + 1
-        verification = verify_template_rules(draft_match, raw_text)
-        save_store(templates, store_path)
-        return {
-            "action": "REUSED_DRAFT",
-            "template_id": draft_match["template_id"],
-            "status": "DRAFT",
-            "match_score": draft_score,
-            "reused_count": draft_match["reused_count"],
-            "layout_signature": draft_match.get("layout_signature"),
-            "verification": verification,
-        }
-
-    # 3. No ACTIVE or DRAFT matched — draft via Ollama first, Gemini fallback
-    new_draft, verification = draft_template_with_llm(
-        raw_text,
-        doc_metadata={"source_name": source_name},
-        llm_provider=llm_provider,
-        ollama_host=ollama_host,
-        ollama_url=ollama_url,
-        ollama_model=model,
-        gemini_api_key=gemini_api_key,
-        gemini_model=gemini_model,
-        timeout=timeout,
-        ollama_fn=ollama_fn,
-        gemini_fn=gemini_fn,
-    )
-    if new_draft is None:
-        is_offline = bool((verification or {}).get("ollama_offline"))
-        if is_offline:
-            # Queue layout fingerprint offline as PENDING_TEMPLATE without duplicating
-            pending_existing = next(
-                (
-                    t
-                    for t in templates
-                    if str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
-                    and t.get("layout_signature") == doc_sig
-                ),
-                None,
-            )
-            if pending_existing is not None:
-                pending_existing["reused_count"] = (
-                    int(pending_existing.get("reused_count", 0)) + 1
-                )
+        # 2. Deduplicate / reuse existing DRAFT template before calling LLM
+        for tpl in templates:
+            if (
+                str(tpl.get("status") or "").upper() == "DRAFT"
+                and tpl.get("layout_signature") == doc_sig
+            ):
+                tpl["reused_count"] = int(tpl.get("reused_count", 0)) + 1
+                verification = verify_template_rules(tpl, raw_text)
                 save_store(templates, store_path)
                 return {
-                    "action": "OLLAMA_UNAVAILABLE",
-                    "template_id": pending_existing["template_id"],
-                    "status": "PENDING_TEMPLATE",
-                    "created_by": pending_existing.get("created_by"),
+                    "action": "REUSED_DRAFT",
+                    "template_id": tpl["template_id"],
+                    "status": "DRAFT",
                     "match_score": 1.0,
-                    "reused_count": pending_existing["reused_count"],
+                    "reused_count": tpl["reused_count"],
                     "layout_signature": doc_sig,
                     "verification": verification,
                 }
 
-            pending_entry = {
-                "template_id": f"pending_{doc_sig[:8]}",
-                "status": "PENDING_TEMPLATE",
-                "headings": struct["headings"],
-                "labels": struct["labels"],
-                "field_rules": {},
-                "layout_signature": doc_sig,
-                "created_from": source_name,
-                "created_by": "offline_queue",
-                "reused_count": 0,
-                "created_at": _utc_now(),
-            }
-            templates.append(pending_entry)
+        draft_match, draft_score = match_template(
+            raw_text,
+            [t for t in templates if str(t.get("status") or "").upper() == "DRAFT"],
+            threshold=threshold,
+            include_drafts=True,
+        )
+        if draft_match is not None:
+            draft_match["reused_count"] = int(draft_match.get("reused_count", 0)) + 1
+            verification = verify_template_rules(draft_match, raw_text)
             save_store(templates, store_path)
             return {
-                "action": "OLLAMA_UNAVAILABLE",
-                "template_id": pending_entry["template_id"],
-                "status": "PENDING_TEMPLATE",
-                "created_by": "offline_queue",
+                "action": "REUSED_DRAFT",
+                "template_id": draft_match["template_id"],
+                "status": "DRAFT",
+                "match_score": draft_score,
+                "reused_count": draft_match["reused_count"],
+                "layout_signature": draft_match.get("layout_signature"),
+                "verification": verification,
+            }
+
+        # 3. No ACTIVE or DRAFT matched — draft via Ollama first, Gemini fallback
+        new_draft, verification = draft_template_with_llm(
+            raw_text,
+            doc_metadata={"source_name": source_name},
+            llm_provider=llm_provider,
+            ollama_host=ollama_host,
+            ollama_url=ollama_url,
+            ollama_model=model,
+            gemini_api_key=gemini_api_key,
+            gemini_model=gemini_model,
+            timeout=timeout,
+            ollama_fn=ollama_fn,
+            gemini_fn=gemini_fn,
+        )
+        if new_draft is None:
+            is_offline = bool((verification or {}).get("ollama_offline"))
+            if is_offline:
+                pending_existing = next(
+                    (
+                        t
+                        for t in templates
+                        if str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
+                        and t.get("layout_signature") == doc_sig
+                    ),
+                    None,
+                )
+                if pending_existing is not None:
+                    pending_existing["reused_count"] = (
+                        int(pending_existing.get("reused_count", 0)) + 1
+                    )
+                    save_store(templates, store_path)
+                    return {
+                        "action": "OLLAMA_UNAVAILABLE",
+                        "template_id": pending_existing["template_id"],
+                        "status": "PENDING_TEMPLATE",
+                        "created_by": pending_existing.get("created_by"),
+                        "match_score": 1.0,
+                        "reused_count": pending_existing["reused_count"],
+                        "layout_signature": doc_sig,
+                        "verification": verification,
+                    }
+
+                pending_entry = {
+                    "template_id": f"pending_{doc_sig[:8]}",
+                    "status": "PENDING_TEMPLATE",
+                    "headings": struct["headings"],
+                    "labels": struct["labels"],
+                    "field_rules": {},
+                    "layout_signature": doc_sig,
+                    "heading_hash": compute_heading_hash(struct["headings"]),
+                    "created_from": source_name,
+                    "created_by": "offline_queue",
+                    "reused_count": 0,
+                    "created_at": _utc_now(),
+                }
+                templates.append(pending_entry)
+                save_store(templates, store_path)
+                return {
+                    "action": "OLLAMA_UNAVAILABLE",
+                    "template_id": pending_entry["template_id"],
+                    "status": "PENDING_TEMPLATE",
+                    "created_by": "offline_queue",
+                    "match_score": draft_score,
+                    "reused_count": 0,
+                    "layout_signature": doc_sig,
+                    "verification": verification,
+                }
+
+            return {
+                "action": "DRAFT_REJECTED",
+                "template_id": None,
+                "status": None,
+                "created_by": None,
                 "match_score": draft_score,
                 "reused_count": 0,
                 "layout_signature": doc_sig,
                 "verification": verification,
             }
 
+        new_draft["heading_hash"] = compute_heading_hash(new_draft.get("headings") or struct["headings"])
+
+        # Replace any matching PENDING_TEMPLATE placeholder once real DRAFT is created
+        templates = [
+            t
+            for t in templates
+            if not (
+                str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
+                and t.get("layout_signature") == doc_sig
+            )
+        ]
+
+        existing_ids = {t.get("template_id") for t in templates}
+        if new_draft["template_id"] in existing_ids:
+            new_draft["template_id"] = f"{new_draft['template_id']}_{doc_sig[:6]}"
+
+        templates.append(new_draft)
+        save_store(templates, store_path)
         return {
-            "action": "DRAFT_REJECTED",
-            "template_id": None,
-            "status": None,
-            "created_by": None,
-            "match_score": draft_score,
+            "action": "CREATED_DRAFT",
+            "template_id": new_draft["template_id"],
+            "status": "DRAFT",
+            "created_by": new_draft.get("created_by"),
+            "match_score": 1.0,
             "reused_count": 0,
-            "layout_signature": doc_sig,
+            "layout_signature": new_draft["layout_signature"],
             "verification": verification,
         }
-
-    # Replace any matching PENDING_TEMPLATE placeholder once real DRAFT is created
-    templates = [
-        t
-        for t in templates
-        if not (
-            str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
-            and t.get("layout_signature") == doc_sig
-        )
-    ]
-
-    # Ensure unique template_id if slug already exists
-    existing_ids = {t.get("template_id") for t in templates}
-    if new_draft["template_id"] in existing_ids:
-        new_draft["template_id"] = f"{new_draft['template_id']}_{doc_sig[:6]}"
-
-    templates.append(new_draft)
-    save_store(templates, store_path)
-    return {
-        "action": "CREATED_DRAFT",
-        "template_id": new_draft["template_id"],
-        "status": "DRAFT",
-        "created_by": new_draft.get("created_by"),
-        "match_score": 1.0,
-        "reused_count": 0,
-        "layout_signature": new_draft["layout_signature"],
-        "verification": verification,
-    }
 
 
 def main() -> None:

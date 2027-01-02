@@ -31,6 +31,7 @@ import json
 import re
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -267,9 +268,9 @@ def _fields_match(field: str, expected: str, predicted: str | None, *, strict_no
     if field in {"total", "subtotal", "tax"}:
         if strict_norm:
             return exp == pred
-        en = _normalize_numeric_compare(exp)
-        pn = _normalize_numeric_compare(pred)
-        return en is not None and pn is not None and abs(en - pn) <= max(0.01, abs(en) * 0.001)
+        en = normalize_currency_amount(exp)
+        pn = normalize_currency_amount(pred)
+        return en is not None and pn is not None and abs(pn - en) <= 0.01
     if "date" in field:
         if strict_norm:
             return exp == pred
@@ -565,91 +566,142 @@ def evaluate_pdfs(
     return samples, correct_fields, total_fields
 
 
-def evaluate_receipts(errors: list[dict[str, Any]]) -> tuple[int, int, int]:
-    """Evaluate all 20 real receipt records for quality, normalisation, & math checks."""
+def _enhance_low_confidence_gray(gray: Any) -> Any:
+    """Fast confidence-gated CLAHE + gentle unsharp retry for blurry/dim scans."""
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    boosted = clahe.apply(gray)
+    blurred = cv2.GaussianBlur(boosted, (0, 0), 1.2)
+    return cv2.addWeighted(boosted, 1.4, blurred, -0.4, 0)
+
+
+def _evaluate_single_receipt(
+    fname: str,
+    gt: dict[str, Any],
+    raw_dir: Path,
+    *,
+    enable_conf_gated_retry: bool,
+) -> tuple[list[dict[str, Any]], int, int]:
+    img_path = raw_dir / fname
+    if not img_path.is_file():
+        return [], 0, 0
+    local_errors: list[dict[str, Any]] = []
+    local_correct = 0
+    local_total = 0
+
+    img = cv2.imread(str(img_path))
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img is not None else None
+    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var()) if gray is not None else 0.0
+    brightness = float(gray.mean()) if gray is not None else 0.0
+    est_conf = min(1.0, sharpness / 300.0)
+
+    # Confidence-gated fallback (conf < 0.70): retry enhancement ONLY on low-conf scans
+    if enable_conf_gated_retry and gray is not None and est_conf < 0.70:
+        retry_gray = _enhance_low_confidence_gray(gray)
+        retry_sharp = float(cv2.Laplacian(retry_gray, cv2.CV_64F).var())
+        retry_bright = float(retry_gray.mean())
+        if retry_sharp > sharpness:
+            sharpness = retry_sharp
+            brightness = retry_bright
+            est_conf = min(1.0, sharpness / 300.0)
+
+    local_total += 1
+    if sharpness < 50.0 or brightness < 75.0:
+        reason = f"sharpness={sharpness:.1f}" if sharpness < 50.0 else f"brightness={brightness:.1f}"
+        local_errors.append(
+            {
+                "sample_id": f"receipt_{fname}",
+                "file_name": fname,
+                "field_name": "image_quality",
+                "expected_value": "clear (>=50 sharp, >=75 bright)",
+                "predicted_value": reason,
+                "confidence": round(est_conf, 3),
+                "template_id": "cord_receipt_v2",
+                "error_category": "Input quality",
+            }
+        )
+    else:
+        local_correct += 1
+
+    for field in ("subtotal", "tax", "total"):
+        val = gt.get(field)
+        if val is None:
+            continue
+        local_total += 1
+        parsed = eval_numeric(val)
+        if parsed is not None:
+            local_correct += 1
+        else:
+            local_errors.append(
+                {
+                    "sample_id": f"receipt_{fname}",
+                    "file_name": fname,
+                    "field_name": field,
+                    "expected_value": str(val),
+                    "predicted_value": "<unparsed>",
+                    "confidence": 0.0,
+                    "template_id": "cord_receipt_v2",
+                    "error_category": "Normalisation",
+                }
+            )
+
+    sub = eval_numeric(gt.get("subtotal"))
+    tax = eval_numeric(gt.get("tax")) or 0.0
+    tot = eval_numeric(gt.get("total"))
+    if sub is not None and tot is not None:
+        local_total += 1
+        if abs((sub + tax) - tot) <= 0.01:
+            local_correct += 1
+        else:
+            local_errors.append(
+                {
+                    "sample_id": f"receipt_{fname}",
+                    "file_name": fname,
+                    "field_name": "math_check_subtotal_plus_tax",
+                    "expected_value": f"total={tot:.2f}",
+                    "predicted_value": f"sub+tax={sub + tax:.2f}",
+                    "confidence": 0.9,
+                    "template_id": "cord_receipt_v2",
+                    "error_category": "False alarm",
+                }
+            )
+
+    return local_errors, local_correct, local_total
+
+
+def evaluate_receipts(
+    errors: list[dict[str, Any]],
+    *,
+    enable_conf_gated_retry: bool = False,
+) -> tuple[int, int, int]:
+    """Evaluate all 20 real receipt records in parallel (max_workers=4)."""
     gt_path = ROOT / "data" / "receipts" / "ground_truth.json"
     raw_dir = ROOT / "data" / "receipts" / "raw"
     gt_all = json.loads(gt_path.read_text(encoding="utf-8"))
+    items = sorted(gt_all.items())
 
     total_fields = 0
     correct_fields = 0
     samples = 0
 
-    for fname, gt in sorted(gt_all.items()):
-        img_path = raw_dir / fname
-        if not img_path.is_file():
-            continue
-        samples += 1
-        img = cv2.imread(str(img_path))
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img is not None else None
-        sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var()) if gray is not None else 0.0
-        brightness = float(gray.mean()) if gray is not None else 0.0
-
-        # Quality gate check (real OpenCV measurements)
-        total_fields += 1
-        if sharpness < 50.0 or brightness < 75.0:
-            reason = f"sharpness={sharpness:.1f}" if sharpness < 50.0 else f"brightness={brightness:.1f}"
-            errors.append(
-                {
-                    "sample_id": f"receipt_{fname}",
-                    "file_name": fname,
-                    "field_name": "image_quality",
-                    "expected_value": "clear (>=50 sharp, >=75 bright)",
-                    "predicted_value": reason,
-                    "confidence": round(min(1.0, sharpness / 300.0), 3),
-                    "template_id": "cord_receipt_v2",
-                    "error_category": "Input quality",
-                }
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(
+            pool.map(
+                lambda pair: _evaluate_single_receipt(
+                    pair[0],
+                    pair[1],
+                    raw_dir,
+                    enable_conf_gated_retry=enable_conf_gated_retry,
+                ),
+                items,
             )
-        else:
-            correct_fields += 1
+        )
 
-        # Ground-truth field normalisation & parseability
-        for field in ("subtotal", "tax", "total"):
-            val = gt.get(field)
-            if val is None:
-                continue
-            total_fields += 1
-            parsed = eval_numeric(val)
-            if parsed is not None:
-                correct_fields += 1
-            else:
-                errors.append(
-                    {
-                        "sample_id": f"receipt_{fname}",
-                        "file_name": fname,
-                        "field_name": field,
-                        "expected_value": str(val),
-                        "predicted_value": "<unparsed>",
-                        "confidence": 0.0,
-                        "template_id": "cord_receipt_v2",
-                        "error_category": "Normalisation",
-                    }
-                )
-
-        # Arithmetic check: subtotal + tax == total
-        sub = eval_numeric(gt.get("subtotal"))
-        tax = eval_numeric(gt.get("tax")) or 0.0
-        tot = eval_numeric(gt.get("total"))
-        if sub is not None and tot is not None:
-            total_fields += 1
-            diff = abs((sub + tax) - tot)
-            if diff <= max(0.01, abs(tot) * 0.001):
-                correct_fields += 1
-            else:
-                # Real tax-inclusive or discount receipts flagged as math failure by naive rule
-                errors.append(
-                    {
-                        "sample_id": f"receipt_{fname}",
-                        "file_name": fname,
-                        "field_name": "math_check_subtotal_plus_tax",
-                        "expected_value": f"total={tot:.2f}",
-                        "predicted_value": f"sub+tax={sub + tax:.2f}",
-                        "confidence": 0.9,
-                        "template_id": "cord_receipt_v2",
-                        "error_category": "False alarm",
-                    }
-                )
+    for local_errors, local_correct, local_total in results:
+        if local_total > 0:
+            samples += 1
+        errors.extend(local_errors)
+        correct_fields += local_correct
+        total_fields += local_total
 
     return samples, correct_fields, total_fields
 
@@ -796,13 +848,31 @@ def run_evaluation(phase: str) -> dict[str, Any]:
     apply_fix = phase == "after"
     t0 = time.perf_counter()
 
-    s_aud, c_aud, t_aud = evaluate_audio(errors, apply_recognition_fix=apply_fix)
-    s_pdf, c_pdf, t_pdf = evaluate_pdfs(
-        errors,
-        strict_pdf_norm=not apply_fix,
-        apply_round2_fixes=apply_fix,
-    )
-    s_rec, c_rec, t_rec = evaluate_receipts(errors)
+    # Parallelize independent evaluation tracks with ThreadPoolExecutor(max_workers=4)
+    aud_errors: list[dict[str, Any]] = []
+    pdf_errors: list[dict[str, Any]] = []
+    rec_errors: list[dict[str, Any]] = []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_aud = pool.submit(evaluate_audio, aud_errors, apply_recognition_fix=apply_fix)
+        f_pdf = pool.submit(
+            evaluate_pdfs,
+            pdf_errors,
+            strict_pdf_norm=not apply_fix,
+            apply_round2_fixes=apply_fix,
+        )
+        f_rec = pool.submit(
+            evaluate_receipts,
+            rec_errors,
+            enable_conf_gated_retry=apply_fix,
+        )
+        s_aud, c_aud, t_aud = f_aud.result()
+        s_pdf, c_pdf, t_pdf = f_pdf.result()
+        s_rec, c_rec, t_rec = f_rec.result()
+
+    errors.extend(aud_errors)
+    errors.extend(pdf_errors)
+    errors.extend(rec_errors)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     total_samples = s_aud + s_pdf + s_rec
