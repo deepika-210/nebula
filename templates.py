@@ -25,17 +25,27 @@ from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_STORE_PATH = Path(__file__).resolve().parent / "templates" / "store.json"
-DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
-DEFAULT_OLLAMA_TAGS_URL = os.getenv(
-    "OLLAMA_TAGS_URL", "http://localhost:11434/api/tags"
+DEFAULT_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+DEFAULT_OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+DEFAULT_OLLAMA_URL = os.getenv(
+    "OLLAMA_URL", f"{DEFAULT_OLLAMA_HOST}/api/generate"
 )
+DEFAULT_OLLAMA_TAGS_URL = os.getenv(
+    "OLLAMA_TAGS_URL", f"{DEFAULT_OLLAMA_HOST}/api/tags"
+)
+DEFAULT_OLLAMA_VERSION_URL = f"{DEFAULT_OLLAMA_HOST}/api/version"
 DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 DEFAULT_MATCH_THRESHOLD = 0.72
 DEFAULT_LABEL_VERIFY_THRESHOLD = 0.78
 
 OLLAMA_OFFLINE_MSG = (
     "Ollama is not running — skipping draft generation; "
     "ACTIVE templates continue to work."
+)
+BOTH_LLM_OFFLINE_MSG = (
+    "Ollama is offline and GEMINI_API_KEY is not configured — skipping draft "
+    "generation; ACTIVE templates continue to work."
 )
 
 ALLOWED_FIELD_TYPES = {"string", "number", "date"}
@@ -387,11 +397,30 @@ def verify_template_rules(
     }
 
 
+def check_ollama_version(
+    ollama_host: str = DEFAULT_OLLAMA_HOST,
+    timeout: float = 5.0,
+) -> bool:
+    """Fast connectivity check against ``${OLLAMA_HOST}/api/version``."""
+    version_url = f"{ollama_host.rstrip('/')}/api/version"
+    req = urllib.request.Request(version_url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return 200 <= resp.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
 def check_ollama_status(
     tags_url: str = DEFAULT_OLLAMA_TAGS_URL,
     timeout: float = 1.5,
 ) -> dict[str, Any]:
-    """Check whether a local Ollama server is reachable."""
+    """Check whether a local Ollama server is reachable and report LLM engine."""
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    gemini_configured = bool(gemini_key)
+    gemini_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+    provider = os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER).strip().lower()
+
     req = urllib.request.Request(tags_url, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -399,47 +428,105 @@ def check_ollama_status(
             models = [m.get("name") for m in body.get("models", []) if m.get("name")]
             return {
                 "running": True,
+                "active_engine": "ollama",
+                "provider": provider,
+                "gemini_configured": gemini_configured,
+                "gemini_model": gemini_model,
                 "url": tags_url,
                 "models": models,
                 "message": f"Ollama online ({len(models)} model(s) available).",
             }
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        if gemini_configured and provider in {"auto", "gemini"}:
+            return {
+                "running": False,
+                "active_engine": "gemini",
+                "provider": provider,
+                "gemini_configured": True,
+                "gemini_model": gemini_model,
+                "url": tags_url,
+                "models": [],
+                "message": f"Ollama offline — Gemini fallback ready ({gemini_model}).",
+            }
         return {
             "running": False,
+            "active_engine": "offline",
+            "provider": provider,
+            "gemini_configured": gemini_configured,
+            "gemini_model": gemini_model,
             "url": tags_url,
             "models": [],
-            "message": OLLAMA_OFFLINE_MSG,
+            "message": BOTH_LLM_OFFLINE_MSG if not gemini_configured else OLLAMA_OFFLINE_MSG,
         }
+
+
+def _build_draft_prompt(raw_text: str) -> str:
+    return (
+        "You are designing a reusable document extraction template. "
+        "Return strict JSON ONLY with keys: template_id (snake_case string), "
+        "headings (list of exact strings from document), "
+        "labels (list of exact field labels from document), and "
+        "field_rules (list or object mapping canonical field name -> "
+        '{"source_label": exact label in document, "type": "string"|"number"|"date"}). '
+        "NEVER invent labels that do not appear in the document.\n\n"
+        f"DOCUMENT:\n{raw_text[:4000]}"
+    )
+
+
+def _normalize_proposal_rules(raw_rules: Any) -> dict[str, dict[str, str]]:
+    """Accept either object map or list-of-rules schema from Gemini/Ollama."""
+    normalized: dict[str, dict[str, str]] = {}
+    if isinstance(raw_rules, dict):
+        for field, rule in raw_rules.items():
+            if isinstance(rule, dict):
+                normalized[str(field)] = {
+                    "source_label": str(rule.get("source_label") or ""),
+                    "type": str(rule.get("type") or "string").lower(),
+                }
+            else:
+                normalized[str(field)] = {
+                    "source_label": str(rule),
+                    "type": "string",
+                }
+    elif isinstance(raw_rules, list):
+        for entry in raw_rules:
+            if not isinstance(entry, dict):
+                continue
+            field = str(entry.get("field") or "").strip()
+            source_label = str(entry.get("source_label") or "").strip()
+            field_type = str(entry.get("type") or "string").lower()
+            if field and source_label:
+                normalized[field] = {
+                    "source_label": source_label,
+                    "type": field_type,
+                }
+    return normalized
 
 
 def _default_ollama_call(
     raw_text: str,
     *,
-    ollama_url: str = DEFAULT_OLLAMA_URL,
+    ollama_host: str = DEFAULT_OLLAMA_HOST,
+    ollama_url: str | None = None,
     model: str = DEFAULT_OLLAMA_MODEL,
     timeout: float = 8.0,
 ) -> dict[str, Any]:
-    prompt = (
-        "You are designing a reusable document extraction template. "
-        "Return strict JSON ONLY with keys: template_id (snake_case string), "
-        "headings (list of exact strings from document), "
-        "labels (list of exact field labels from document), and "
-        "field_rules (object mapping canonical field name -> "
-        '{"source_label": exact label in document, "type": "string"|"number"|"date"}). '
-        "NEVER invent labels that do not appear in the document.\n\n"
-        f"DOCUMENT:\n{raw_text[:4000]}"
-    )
+    target_url = ollama_url or f"{ollama_host.rstrip('/')}/api/generate"
+    # Fast /api/version connect check so offline Ollama fails quickly
+    if not ollama_url and not check_ollama_version(ollama_host, timeout=min(timeout, 5.0)):
+        raise ConnectionError(f"Ollama unreachable at {ollama_host}/api/version")
+
     payload = json.dumps(
         {
             "model": model,
-            "prompt": prompt,
+            "prompt": _build_draft_prompt(raw_text),
             "format": "json",
             "stream": False,
         }
     ).encode("utf-8")
 
     req = urllib.request.Request(
-        ollama_url,
+        target_url,
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -453,48 +540,227 @@ def _default_ollama_call(
     return parsed
 
 
-def create_draft_with_ollama(
+def _default_gemini_call(
     raw_text: str,
-    source_name: str = "unknown_doc",
     *,
-    ollama_url: str = DEFAULT_OLLAMA_URL,
-    model: str = DEFAULT_OLLAMA_MODEL,
+    api_key: str,
+    model: str = DEFAULT_GEMINI_MODEL,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Call Gemini API using official ``google-genai`` SDK with strict JSON schema.
+
+    Falls back to stdlib REST ``generateContent`` if ``google-genai`` is not
+    installed in the current Python environment.
+    """
+    prompt = _build_draft_prompt(raw_text)
+    json_schema: dict[str, Any] = {
+        "type": "OBJECT",
+        "properties": {
+            "template_id": {"type": "STRING"},
+            "headings": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "labels": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "field_rules": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "field": {"type": "STRING"},
+                        "source_label": {"type": "STRING"},
+                        "type": {"type": "STRING"},
+                    },
+                    "required": ["field", "source_label", "type"],
+                },
+            },
+        },
+        "required": ["template_id", "headings", "labels", "field_rules"],
+    }
+
+    try:
+        from google import genai  # type: ignore[import-not-found]
+        from google.genai import types  # type: ignore[import-not-found]
+        from pydantic import BaseModel  # type: ignore[import-not-found]
+
+        class _FieldRuleSchema(BaseModel):
+            field: str
+            source_label: str
+            type: str
+
+        class _TemplateDraftSchema(BaseModel):
+            template_id: str
+            headings: list[str]
+            labels: list[str]
+            field_rules: list[_FieldRuleSchema]
+
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=_TemplateDraftSchema,
+            ),
+        )
+        parsed = json.loads(response.text or "{}")
+        if not isinstance(parsed, dict):
+            raise ValueError("Gemini SDK JSON response was not an object.")
+        return parsed
+    except ImportError:
+        # Clean stdlib REST fallback when google-genai SDK is not installed
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={api_key}"
+        )
+        payload = json.dumps(
+            {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "responseSchema": json_schema,
+                },
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            outer = json.loads(resp.read().decode("utf-8"))
+        text = (
+            outer.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "{}")
+        )
+        parsed = json.loads(text)
+        if not isinstance(parsed, dict):
+            raise ValueError("Gemini REST JSON response was not an object.")
+        return parsed
+
+
+def draft_template_with_llm(
+    raw_text: str,
+    doc_metadata: dict[str, Any] | None = None,
+    *,
+    llm_provider: str | None = None,
+    ollama_host: str | None = None,
+    ollama_url: str | None = None,
+    ollama_model: str | None = None,
+    gemini_api_key: str | None = None,
+    gemini_model: str | None = None,
     timeout: float = 8.0,
     ollama_fn: Callable[[str], dict[str, Any]] | None = None,
+    gemini_fn: Callable[[str], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Ask local Ollama to draft a template, then verify every suggested rule.
+    """Draft a template using Ollama first, falling back to Gemini API.
 
-    Returns ``(draft_template, verification_report)``. If Ollama is offline or
-    times out, prints a clear fallback message and returns ``(None, None)``
-    without raising.
+    Every suggested label and field data type is verified against ``raw_text``
+    regardless of whether Ollama or Gemini produced the draft.
     """
+    meta = doc_metadata or {}
+    source_name = str(meta.get("source_name") or "unknown_doc")
+    provider = (
+        llm_provider
+        or os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER)
+    ).strip().lower()
+    host = (ollama_host or os.getenv("OLLAMA_HOST", DEFAULT_OLLAMA_HOST)).rstrip("/")
+    o_model = ollama_model or os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+    g_key = (
+        gemini_api_key
+        if gemini_api_key is not None
+        else os.getenv("GEMINI_API_KEY", "").strip()
+    )
+    g_model = gemini_model or os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+
     struct = extract_document_structure(raw_text)
     signature = compute_layout_signature(struct["headings"], struct["labels"])
 
-    try:
-        proposal = (
-            ollama_fn(raw_text)
-            if ollama_fn is not None
-            else _default_ollama_call(
-                raw_text,
-                ollama_url=ollama_url,
-                model=model,
-                timeout=timeout,
+    proposal: dict[str, Any] | None = None
+    created_by: str | None = None
+    ollama_error: str | None = None
+    gemini_error: str | None = None
+
+    # 1. Try Ollama first when provider is `auto` or `ollama`
+    if provider in {"auto", "ollama"}:
+        try:
+            proposal = (
+                ollama_fn(raw_text)
+                if ollama_fn is not None
+                else _default_ollama_call(
+                    raw_text,
+                    ollama_host=host,
+                    ollama_url=ollama_url,
+                    model=o_model,
+                    timeout=timeout,
+                )
             )
-        )
-    except (
-        urllib.error.URLError,
-        ConnectionError,
-        TimeoutError,
-        OSError,
-        json.JSONDecodeError,
-        ValueError,
-    ) as exc:
-        print(OLLAMA_OFFLINE_MSG)
-        return None, {"error": str(exc), "ollama_offline": True}
+            created_by = "ollama"
+        except (
+            urllib.error.URLError,
+            ConnectionError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            ValueError,
+        ) as exc:
+            ollama_error = str(exc)
+
+    # 2. Fallback to Gemini API when Ollama failed (in auto mode) or provider == gemini
+    if proposal is None and (
+        provider == "gemini" or (provider == "auto" and g_key)
+    ):
+        if not g_key and gemini_fn is None:
+            gemini_error = "GEMINI_API_KEY is not configured."
+        else:
+            try:
+                if ollama_error:
+                    print(
+                        f"Ollama unreachable — falling back to Gemini API ({g_model})."
+                    )
+                proposal = (
+                    gemini_fn(raw_text)
+                    if gemini_fn is not None
+                    else _default_gemini_call(
+                        raw_text,
+                        api_key=g_key,
+                        model=g_model,
+                        timeout=max(timeout, 15.0),
+                    )
+                )
+                created_by = "gemini"
+            except (
+                urllib.error.URLError,
+                ConnectionError,
+                TimeoutError,
+                OSError,
+                json.JSONDecodeError,
+                ValueError,
+                RuntimeError,
+            ) as exc:
+                gemini_error = str(exc)
+
+    # 3. Graceful offline handling if neither engine succeeded
+    if proposal is None or created_by is None:
+        if not g_key and provider != "gemini":
+            print(OLLAMA_OFFLINE_MSG)
+        else:
+            print(
+                f"{BOTH_LLM_OFFLINE_MSG} "
+                f"(ollama={ollama_error or 'skipped'}, gemini={gemini_error or 'skipped'})"
+            )
+        return None, {
+            "ollama_offline": True,
+            "gemini_configured": bool(g_key),
+            "ollama_error": ollama_error,
+            "gemini_error": gemini_error,
+        }
 
     raw_id = str(proposal.get("template_id") or f"draft_{signature[:8]}")
-    safe_id = re.sub(r"[^a-z0-9_]+", "_", raw_id.lower()).strip("_") or f"draft_{signature[:8]}"
+    safe_id = (
+        re.sub(r"[^a-z0-9_]+", "_", raw_id.lower()).strip("_")
+        or f"draft_{signature[:8]}"
+    )
     if not safe_id.startswith("tpl_"):
         safe_id = f"tpl_{safe_id}"
 
@@ -503,9 +769,10 @@ def create_draft_with_ollama(
         "status": "DRAFT",
         "headings": [str(h) for h in (proposal.get("headings") or struct["headings"])],
         "labels": [str(lbl) for lbl in (proposal.get("labels") or struct["labels"])],
-        "field_rules": proposal.get("field_rules") or {},
+        "field_rules": _normalize_proposal_rules(proposal.get("field_rules")),
         "layout_signature": signature,
         "created_from": source_name,
+        "created_by": created_by,
         "reused_count": 0,
         "created_at": _utc_now(),
     }
@@ -513,11 +780,10 @@ def create_draft_with_ollama(
     verification = verify_template_rules(candidate, raw_text)
     for rej in verification["rejected_rules"]:
         print(
-            f"[template verify] Rejected '{rej['field']}' "
+            f"[template verify:{created_by}] Rejected '{rej['field']}' "
             f"(label='{rej['source_label']}'): {rej['reason']}"
         )
 
-    # Keep only verified rules in the saved DRAFT template
     candidate["field_rules"] = verification["valid_rules"]
     candidate["labels"] = sorted(
         {
@@ -528,12 +794,37 @@ def create_draft_with_ollama(
     ) or struct["labels"]
     if not candidate["field_rules"]:
         print(
-            "[template verify] No valid rules survived verification; "
+            f"[template verify:{created_by}] No valid rules survived verification; "
             "skipping empty DRAFT save."
         )
         return None, verification
 
+    print(
+        f"[template draft] Created DRAFT '{candidate['template_id']}' "
+        f"via {created_by} ({len(candidate['field_rules'])} verified field(s))."
+    )
     return candidate, verification
+
+
+def create_draft_with_ollama(
+    raw_text: str,
+    source_name: str = "unknown_doc",
+    *,
+    ollama_url: str = DEFAULT_OLLAMA_URL,
+    model: str = DEFAULT_OLLAMA_MODEL,
+    timeout: float = 8.0,
+    ollama_fn: Callable[[str], dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Backwards-compatible wrapper delegating to ``draft_template_with_llm``."""
+    return draft_template_with_llm(
+        raw_text,
+        doc_metadata={"source_name": source_name},
+        llm_provider="ollama",
+        ollama_url=ollama_url,
+        ollama_model=model,
+        timeout=timeout,
+        ollama_fn=ollama_fn,
+    )
 
 
 def process_document(
@@ -542,10 +833,15 @@ def process_document(
     *,
     store_path: str | Path = DEFAULT_STORE_PATH,
     threshold: float = DEFAULT_MATCH_THRESHOLD,
-    ollama_url: str = DEFAULT_OLLAMA_URL,
-    model: str = DEFAULT_OLLAMA_MODEL,
+    llm_provider: str | None = None,
+    ollama_host: str | None = None,
+    ollama_url: str | None = None,
+    model: str | None = None,
+    gemini_api_key: str | None = None,
+    gemini_model: str | None = None,
     timeout: float = 8.0,
     ollama_fn: Callable[[str], dict[str, Any]] | None = None,
+    gemini_fn: Callable[[str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Match, deduplicate/reuse, or draft a template for ``raw_text``.
 
@@ -617,14 +913,19 @@ def process_document(
             "verification": verification,
         }
 
-    # 3. No ACTIVE or DRAFT matched — ask local Ollama once
-    new_draft, verification = create_draft_with_ollama(
+    # 3. No ACTIVE or DRAFT matched — draft via Ollama first, Gemini fallback
+    new_draft, verification = draft_template_with_llm(
         raw_text,
-        source_name=source_name,
+        doc_metadata={"source_name": source_name},
+        llm_provider=llm_provider,
+        ollama_host=ollama_host,
         ollama_url=ollama_url,
-        model=model,
+        ollama_model=model,
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
         timeout=timeout,
         ollama_fn=ollama_fn,
+        gemini_fn=gemini_fn,
     )
     if new_draft is None:
         return {
@@ -633,6 +934,7 @@ def process_document(
             else "DRAFT_REJECTED",
             "template_id": None,
             "status": None,
+            "created_by": None,
             "match_score": draft_score,
             "reused_count": 0,
             "layout_signature": doc_sig,
@@ -650,6 +952,7 @@ def process_document(
         "action": "CREATED_DRAFT",
         "template_id": new_draft["template_id"],
         "status": "DRAFT",
+        "created_by": new_draft.get("created_by"),
         "match_score": 1.0,
         "reused_count": 0,
         "layout_signature": new_draft["layout_signature"],

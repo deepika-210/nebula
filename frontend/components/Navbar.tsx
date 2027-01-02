@@ -41,7 +41,9 @@ export function Navbar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-  const [ollamaRunning, setOllamaRunning] = useState(false);
+  const [llmEngine, setLlmEngine] = useState<"ollama" | "gemini" | "offline">(
+    "offline"
+  );
   const settingsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -49,11 +51,23 @@ export function Navbar() {
     let active = true;
     fetch("/api/templates", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((body: { ollama?: { running?: boolean } } | null) => {
-        if (active && body?.ollama?.running === true) {
-          setOllamaRunning(true);
+      .then(
+        (
+          body: {
+            ollama?: {
+              running?: boolean;
+              active_engine?: "ollama" | "gemini" | "offline";
+            };
+          } | null
+        ) => {
+          if (!active || !body?.ollama) return;
+          if (body.ollama.active_engine) {
+            setLlmEngine(body.ollama.active_engine);
+          } else if (body.ollama.running) {
+            setLlmEngine("ollama");
+          }
         }
-      })
+      )
       .catch(() => {
         // Default quietly to Offline on production/Vercel with no console errors
       });
@@ -141,26 +155,38 @@ export function Navbar() {
 
         {/* Right: Ollama Status Pill, Settings Light/Dark Toggle & Auth Controls */}
         <div className="focus-group-subtle flex shrink-0 items-center gap-2 sm:gap-2.5">
-          {/* Compact Ollama Local LLM Status Pill */}
+          {/* Compact Draft LLM Status Pill (Ollama / Gemini Fallback / Offline) */}
           <Link
             href="/templates"
             title={
-              ollamaRunning
+              llmEngine === "ollama"
                 ? "Local Ollama LLM is running — click to view templates"
-                : "Ollama offline (ACTIVE templates continue working) — click to view templates"
+                : llmEngine === "gemini"
+                  ? "Ollama offline; Gemini API fallback is ready for drafting new templates"
+                  : "Ollama offline (ACTIVE templates continue working) — click to view templates"
             }
             className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors sm:inline-flex ${
-              ollamaRunning
+              llmEngine === "ollama"
                 ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
-                : "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+                : llmEngine === "gemini"
+                  ? "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                  : "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
             }`}
           >
             <span
               className={`h-2 w-2 rounded-full ${
-                ollamaRunning ? "bg-emerald-500" : "bg-amber-500"
+                llmEngine === "ollama"
+                  ? "bg-emerald-500"
+                  : llmEngine === "gemini"
+                    ? "bg-blue-500"
+                    : "bg-amber-500"
               }`}
             />
-            {ollamaRunning ? "Ollama: Ready" : "Ollama: Offline"}
+            {llmEngine === "ollama"
+              ? "Ollama: Ready"
+              : llmEngine === "gemini"
+                ? "Gemini Fallback: Ready"
+                : "Ollama: Offline"}
           </Link>
 
           {/* Settings Light / Dark Toggle Popover */}

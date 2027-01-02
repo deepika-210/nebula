@@ -194,6 +194,90 @@ class TestDynamicTemplates(unittest.TestCase):
             self.assertEqual(store[0]["status"], "ACTIVE")
             self.assertIn("approved_at", store[0])
 
+    def test_ollama_offline_falls_back_to_gemini_and_deduplicates(self) -> None:
+        gemini_calls = 0
+
+        def offline_ollama(_raw: str) -> dict:
+            raise urllib.error.URLError("Connection refused")
+
+        def fake_gemini(_raw: str) -> dict:
+            nonlocal gemini_calls
+            gemini_calls += 1
+            return {
+                "template_id": "tpl_clinic_bill",
+                "headings": ["SUNRISE CLINIC", "Patient Receipt"],
+                "labels": ["Invoice No", "Issue Date", "Patient", "Total"],
+                "field_rules": [
+                    {"field": "invoice_no", "source_label": "Invoice No", "type": "string"},
+                    {"field": "issue_date", "source_label": "Issue Date", "type": "date"},
+                    {"field": "patient", "source_label": "Patient", "type": "string"},
+                    {"field": "total", "source_label": "Total", "type": "number"},
+                ],
+            }
+
+        def clinic_doc(n: int) -> str:
+            return (
+                "SUNRISE CLINIC\n"
+                "Patient Receipt\n"
+                f"Invoice No: CL-{n}\n"
+                "Issue Date: 2027-01-02\n"
+                "Patient: Maya Rao\n"
+                f"Total: {150 + n}.00\n"
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "store.json"
+            first = process_document(
+                clinic_doc(1),
+                source_name="clinic_1.txt",
+                store_path=store_path,
+                llm_provider="auto",
+                gemini_api_key="test-key-placeholder",
+                ollama_fn=offline_ollama,
+                gemini_fn=fake_gemini,
+            )
+            self.assertEqual(first["action"], "CREATED_DRAFT")
+            self.assertEqual(first["created_by"], "gemini")
+
+            for i in range(2, 81):
+                res = process_document(
+                    clinic_doc(i),
+                    source_name=f"clinic_{i}.txt",
+                    store_path=store_path,
+                    llm_provider="auto",
+                    gemini_api_key="test-key-placeholder",
+                    ollama_fn=offline_ollama,
+                    gemini_fn=fake_gemini,
+                )
+                self.assertEqual(res["action"], "REUSED_DRAFT")
+
+            store = load_store(store_path)
+            self.assertEqual(gemini_calls, 1)
+            self.assertEqual(len(store), 1)
+            self.assertEqual(store[0]["status"], "DRAFT")
+            self.assertEqual(store[0]["created_by"], "gemini")
+            self.assertEqual(store[0]["reused_count"], 79)
+
+    def test_ollama_offline_and_no_gemini_key_is_graceful(self) -> None:
+        def offline_ollama(_raw: str) -> dict:
+            raise urllib.error.URLError("Connection refused")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "store.json"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                res = process_document(
+                    _sample_doc("AF-777", "999.00"),
+                    source_name="unseen.txt",
+                    store_path=store_path,
+                    llm_provider="auto",
+                    gemini_api_key="",
+                    ollama_fn=offline_ollama,
+                )
+            self.assertEqual(res["action"], "OLLAMA_UNAVAILABLE")
+            self.assertIn("Ollama is not running", buf.getvalue())
+            self.assertEqual(load_store(store_path), [])
+
 
 if __name__ == "__main__":
     unittest.main()

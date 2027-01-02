@@ -13,6 +13,7 @@ export interface DynamicTemplate {
   field_rules: Record<string, DynamicTemplateRule>;
   layout_signature: string;
   created_from: string;
+  created_by?: "ollama" | "gemini" | "seed" | string;
   reused_count: number;
   created_at: string;
   approved_at?: string;
@@ -29,6 +30,9 @@ export interface TemplatesApiResponse {
   };
   ollama: {
     running: boolean;
+    active_engine?: "ollama" | "gemini" | "offline";
+    gemini_configured?: boolean;
+    gemini_model?: string;
     url: string;
     models: string[];
     message: string;
@@ -66,6 +70,7 @@ export const DEFAULT_TEMPLATES_FALLBACK: DynamicTemplate[] = [
     },
     layout_signature: "seed_fee_receipt_v1",
     created_from: "01_clean_fee_receipt.pdf",
+    created_by: "seed",
     reused_count: 4,
     created_at: "2027-01-02T07:15:00+00:00",
   },
@@ -91,6 +96,7 @@ export const DEFAULT_TEMPLATES_FALLBACK: DynamicTemplate[] = [
     },
     layout_signature: "seed_cloud_inv_v1",
     created_from: "02_clean_cloud_invoice.pdf",
+    created_by: "seed",
     reused_count: 2,
     created_at: "2027-01-02T07:16:00+00:00",
   },

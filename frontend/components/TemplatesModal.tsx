@@ -97,13 +97,19 @@ export function TemplatesModal({ open, onClose, data }: TemplatesModalProps) {
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                ollama?.running
+                ollama?.active_engine === "ollama" || ollama?.running
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                  : ollama?.active_engine === "gemini"
+                    ? "border-blue-500/40 bg-blue-500/15 text-blue-300"
+                    : "border-amber-500/40 bg-amber-500/15 text-amber-300"
               }`}
             >
               <Cpu className="h-3 w-3" />
-              {ollama?.running ? "Ollama: Ready" : "Ollama: Offline"}
+              {ollama?.active_engine === "ollama" || ollama?.running
+                ? "Ollama: Ready"
+                : ollama?.active_engine === "gemini"
+                  ? "Gemini Fallback: Ready"
+                  : "Ollama: Offline"}
             </span>
             <button
               type="button"
@@ -163,6 +169,19 @@ export function TemplatesModal({ open, onClose, data }: TemplatesModalProps) {
                       <span className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
                         ↳ Reused &times;{tpl.reused_count}
                       </span>
+                      {tpl.created_by && (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                            tpl.created_by === "ollama"
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                              : tpl.created_by === "gemini"
+                                ? "border-blue-500/40 bg-blue-500/15 text-blue-300"
+                                : "border-slate-700 bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          by {tpl.created_by}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -242,9 +261,11 @@ export function TemplatesModal({ open, onClose, data }: TemplatesModalProps) {
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-slate-800 bg-slate-900/60 px-5 py-3 text-xs text-slate-400 sm:px-6">
           <span>
-            {ollama?.running
+            {ollama?.active_engine === "ollama" || ollama?.running
               ? "Local Ollama online — new layouts can draft automatically."
-              : "Ollama offline — ACTIVE templates continue matching cleanly."}
+              : ollama?.active_engine === "gemini"
+                ? `Ollama offline — Gemini fallback ready (${ollama.gemini_model ?? "gemini-3.8-flash"}).`
+                : "Ollama offline — ACTIVE templates continue matching cleanly."}
           </span>
           <Link
             href="/templates"

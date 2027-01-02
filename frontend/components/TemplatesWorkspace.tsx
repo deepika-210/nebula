@@ -28,6 +28,7 @@ interface TemplateEntry {
   field_rules: Record<string, TemplateRule>;
   layout_signature: string;
   created_from: string;
+  created_by?: string;
   reused_count: number;
   created_at: string;
   approved_at?: string;
@@ -44,6 +45,9 @@ interface TemplatesApiResponse {
   };
   ollama: {
     running: boolean;
+    active_engine?: "ollama" | "gemini" | "offline";
+    gemini_configured?: boolean;
+    gemini_model?: string;
     url: string;
     models: string[];
     message: string;
@@ -147,19 +151,27 @@ export function TemplatesWorkspace() {
         </button>
       </div>
 
-      {/* Ollama Status Banner */}
+      {/* Draft LLM Engine Status Banner */}
       <div
         className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-xs sm:text-sm ${
-          ollama?.running
+          ollama?.active_engine === "ollama" || ollama?.running
             ? "border-emerald-200 bg-emerald-50/90 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-500/10 dark:text-emerald-200"
-            : "border-amber-200 bg-amber-50/90 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200"
+            : ollama?.active_engine === "gemini"
+              ? "border-blue-200 bg-blue-50/90 text-blue-900 dark:border-blue-500/35 dark:bg-blue-500/10 dark:text-blue-200"
+              : "border-amber-200 bg-amber-50/90 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200"
         }`}
       >
         <div className="flex items-center gap-2.5">
           <Cpu className="h-4 w-4 shrink-0" />
           <span className="font-semibold">
-            Local LLM (Ollama):{" "}
-            {!data ? "Checking..." : ollama?.running ? "Online" : "Offline"}
+            Draft LLM Engine:{" "}
+            {!data
+              ? "Checking..."
+              : ollama?.active_engine === "ollama" || ollama?.running
+                ? "Ollama: Ready"
+                : ollama?.active_engine === "gemini"
+                  ? "Gemini Fallback: Ready"
+                  : "Ollama: Offline"}
           </span>
           {ollama && (
             <span className="text-xs opacity-85">— {ollama.message}</span>
@@ -291,6 +303,19 @@ export function TemplatesWorkspace() {
                     <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                       Reused &times;{tpl.reused_count}
                     </span>
+                    {tpl.created_by && (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          tpl.created_by === "ollama"
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            : tpl.created_by === "gemini"
+                              ? "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300"
+                              : "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        }`}
+                      >
+                        by {tpl.created_by}
+                      </span>
+                    )}
                   </div>
                 </div>
 

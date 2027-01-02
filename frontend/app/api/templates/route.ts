@@ -6,8 +6,13 @@ import {
   type DynamicTemplate,
 } from "@/lib/defaultTemplates";
 
+const OLLAMA_HOST = (
+  process.env.OLLAMA_HOST || "http://localhost:11434"
+).replace(/\/+$/, "");
 const OLLAMA_TAGS_URL =
-  process.env.OLLAMA_TAGS_URL || "http://localhost:11434/api/tags";
+  process.env.OLLAMA_TAGS_URL || `${OLLAMA_HOST}/api/tags`;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const LLM_PROVIDER = (process.env.LLM_PROVIDER || "auto").trim().toLowerCase();
 
 async function readTemplatesStore(): Promise<{
   templates: DynamicTemplate[];
@@ -41,10 +46,14 @@ async function readTemplatesStore(): Promise<{
 
 async function checkOllamaStatus(): Promise<{
   running: boolean;
+  active_engine: "ollama" | "gemini" | "offline";
+  gemini_configured: boolean;
+  gemini_model: string;
   url: string;
   models: string[];
   message: string;
 }> {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 800);
   try {
@@ -64,13 +73,33 @@ async function checkOllamaStatus(): Promise<{
       .filter((n): n is string => Boolean(n));
     return {
       running: true,
+      active_engine: "ollama",
+      gemini_configured: geminiConfigured,
+      gemini_model: GEMINI_MODEL,
       url: OLLAMA_TAGS_URL,
       models,
       message: `Ollama online (${models.length} model${models.length === 1 ? "" : "s"} available).`,
     };
   } catch {
+    if (
+      geminiConfigured &&
+      (LLM_PROVIDER === "auto" || LLM_PROVIDER === "gemini")
+    ) {
+      return {
+        running: false,
+        active_engine: "gemini",
+        gemini_configured: true,
+        gemini_model: GEMINI_MODEL,
+        url: OLLAMA_TAGS_URL,
+        models: [],
+        message: `Ollama offline — Gemini fallback ready (${GEMINI_MODEL}).`,
+      };
+    }
     return {
       running: false,
+      active_engine: "offline",
+      gemini_configured: geminiConfigured,
+      gemini_model: GEMINI_MODEL,
       url: OLLAMA_TAGS_URL,
       models: [],
       message:
