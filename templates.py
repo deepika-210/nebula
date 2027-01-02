@@ -27,6 +27,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from label_normalizer import (
+    normalize_label,
+    normalize_label_with_meta,
+)
+
 DEFAULT_STORE_PATH = Path(__file__).resolve().parent / "templates" / "store.json"
 DEFAULT_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "auto").strip().lower()
 DEFAULT_OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
@@ -269,6 +274,10 @@ def resolve_label_alias(label: str) -> str:
     stripped = re.sub(r"\s+\d+(?:\.\d+)?$", "", norm).strip()
     if stripped in _ALIAS_TO_CANONICAL:
         return _ALIAS_TO_CANONICAL[stripped]
+    # Delegate to Part 1 3-step local normalizer (exact -> partial -> fuzzy difflib)
+    part1_hit = normalize_label(label)
+    if part1_hit is not None:
+        return "total" if part1_hit == "grand_total" else part1_hit
     return norm
 
 
@@ -671,6 +680,143 @@ def _find_source_label_in_text(
         None,
         f"Label '{source_label}' not found in document (best difflib={best_ratio:.2f})",
     )
+
+
+_REGEX_DATE_IN_LINE = re.compile(
+    r"(\d{4}[-/]\d{1,2}[-/]\d{1,2}"
+    r"|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*,?\s+\d{4})",
+    re.IGNORECASE,
+)
+_REGEX_CURRENCY_IN_LINE = re.compile(
+    r"([+-]?(?:(?:Rs\.?|INR|USD|EUR|GBP)\s*|[$€£₹]\s*)?(?:\d{1,3}(?:,\s*\d{3})+|\d{1,3}(?:\.\d{3})+|\d+)(?:[.,]\d{1,2})?(?:\s*/-)?)",
+    re.IGNORECASE,
+)
+_CRITICAL_LOCAL_FIELDS = {"grand_total", "total", "invoice_no", "receipt_no"}
+
+
+def _extract_value_from_line(raw_value: str, expected_type: str) -> tuple[Any, bool]:
+    """Extract and normalize a single field value using type-specific regex."""
+    text = (raw_value or "").strip().lstrip(":-–— \t").strip()
+    if not text:
+        return None, False
+
+    t = expected_type.lower().strip()
+    if t == "number":
+        m = _REGEX_CURRENCY_IN_LINE.search(text)
+        candidate = m.group(1) if m else text
+        parsed = normalize_currency_amount(candidate)
+        return parsed, parsed is not None
+
+    if t == "date":
+        m = _REGEX_DATE_IN_LINE.search(text)
+        candidate = m.group(1) if m else text
+        iso = normalize_date_iso(candidate)
+        return iso, iso is not None
+
+    # String field: keep concise trimmed value on the same line
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    return (cleaned, True) if cleaned else (None, False)
+
+
+def extract_with_active_template(
+    template: dict[str, Any],
+    raw_text: str,
+) -> dict[str, Any]:
+    """Fast local Regex extraction for matched ``ACTIVE`` templates (skips LLM).
+
+    Uses Part 1 synonym normalization + type-tailored regexes + arithmetic
+    sanity check (``subtotal + tax ≈ grand_total``). Signals safe fallback to
+    Gemini/Ollama if the document is empty/corrupted or critical fields fail.
+    """
+    t0 = time.perf_counter()
+    struct = extract_document_structure(raw_text)
+    field_rules = template.get("field_rules") or {}
+
+    extracted_fields: dict[str, Any] = {}
+    field_details: dict[str, dict[str, Any]] = {}
+    missing_critical: list[str] = []
+
+    for canonical_field, rule in field_rules.items():
+        if isinstance(rule, dict):
+            source_label = str(rule.get("source_label") or canonical_field)
+            expected_type = str(rule.get("type") or "string").lower()
+        else:
+            source_label = str(rule)
+            expected_type = "string"
+
+        # Find matching line label (exact -> alias/Part 1 -> fuzzy difflib)
+        found, matched_label, raw_val, match_note = _find_source_label_in_text(
+            source_label, struct, raw_text
+        )
+        if not found or raw_val is None:
+            # Scan raw lines using label + ':' / '-' / whitespace separator
+            raw_val = None
+            pat = re.compile(
+                rf"^\s*{re.escape(source_label)}\s*[:\-–—\s]\s*(.+)$",
+                re.IGNORECASE,
+            )
+            for line in struct["lines"]:
+                lm = pat.match(line)
+                if lm:
+                    raw_val = lm.group(1)
+                    matched_label = source_label
+                    found = True
+                    match_note = "Regex line match"
+                    break
+
+        value, ok = _extract_value_from_line(raw_val or "", expected_type) if found else (None, False)
+        extracted_fields[canonical_field] = value
+        norm_meta = normalize_label_with_meta(matched_label or source_label)
+        field_details[canonical_field] = {
+            "source_label": matched_label or source_label,
+            "canonical_synonym": norm_meta["canonical"],
+            "match_step": norm_meta["match_step"],
+            "match_note": match_note,
+            "type": expected_type,
+            "extracted": value,
+            "ok": ok,
+        }
+
+        if not ok and canonical_field in _CRITICAL_LOCAL_FIELDS:
+            missing_critical.append(canonical_field)
+
+    # Arithmetic sanity check (subtotal + tax ≈ grand_total / total)
+    sub_val = extracted_fields.get("subtotal")
+    tax_val = extracted_fields.get("tax")
+    tot_val = (
+        extracted_fields.get("grand_total")
+        if extracted_fields.get("grand_total") is not None
+        else extracted_fields.get("total")
+    )
+    arithmetic_check = check_arithmetic_consistency(
+        subtotal=sub_val,
+        tax=tax_val,
+        total=tot_val,
+    )
+
+    is_empty = not (raw_text or "").strip() or len(struct["lines"]) == 0
+    needs_llm_fallback = is_empty or len(missing_critical) > 0
+    fallback_reason: str | None = None
+    if is_empty:
+        fallback_reason = "Document text is empty or corrupted."
+    elif missing_critical:
+        fallback_reason = (
+            f"Critical field(s) failed regex extraction: {', '.join(missing_critical)}"
+        )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    return {
+        "extracted_fields": extracted_fields,
+        "field_details": field_details,
+        "arithmetic_check": arithmetic_check,
+        "missing_critical_fields": missing_critical,
+        "needs_llm_fallback": needs_llm_fallback,
+        "fallback_reason": fallback_reason,
+        "extraction_source": "local_template",
+        "processing_time_ms": elapsed_ms,
+    }
 
 
 def verify_template_rules(
@@ -1278,6 +1424,7 @@ def process_document(
     a single ``DRAFT`` template (incrementing ``reused_count``) instead of
     invoking Ollama once per document.
     """
+    t_start = time.perf_counter()
     struct = extract_document_structure(raw_text)
     doc_sig = compute_layout_signature(struct["headings"], struct["labels"])
 
@@ -1294,18 +1441,31 @@ def process_document(
             include_drafts=False,
         )
         if matched is not None:
-            matched["reused_count"] = int(matched.get("reused_count", 0)) + 1
-            verification = verify_template_rules(matched, raw_text)
-            save_store(templates, store_path)
-            return {
-                "action": "MATCHED_ACTIVE",
-                "template_id": matched["template_id"],
-                "status": "ACTIVE",
-                "match_score": score,
-                "reused_count": matched["reused_count"],
-                "layout_signature": matched.get("layout_signature"),
-                "verification": verification,
-            }
+            local_ext = extract_with_active_template(matched, raw_text)
+            if not local_ext["needs_llm_fallback"]:
+                matched["reused_count"] = int(matched.get("reused_count", 0)) + 1
+                verification = verify_template_rules(matched, raw_text)
+                save_store(templates, store_path)
+                elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
+                return {
+                    "action": "MATCHED_ACTIVE",
+                    "template_id": matched["template_id"],
+                    "status": "ACTIVE",
+                    "extraction_source": "local_template",
+                    "llm_called": False,
+                    "processing_time_ms": elapsed_ms,
+                    "match_score": score,
+                    "reused_count": matched["reused_count"],
+                    "layout_signature": matched.get("layout_signature"),
+                    "extracted_fields": local_ext["extracted_fields"],
+                    "arithmetic_check": local_ext["arithmetic_check"],
+                    "verification": verification,
+                }
+            # Critical field(s) failed regex extraction — fall through safely to LLM
+            print(
+                f"[template local] Safe LLM fallback for '{matched['template_id']}': "
+                f"{local_ext['fallback_reason']}"
+            )
 
         # 2. Deduplicate / reuse existing DRAFT template before calling LLM
         for tpl in templates:
@@ -1443,11 +1603,15 @@ def process_document(
 
         templates.append(new_draft)
         save_store(templates, store_path)
+        elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
         return {
             "action": "CREATED_DRAFT",
             "template_id": new_draft["template_id"],
             "status": "DRAFT",
             "created_by": new_draft.get("created_by"),
+            "extraction_source": new_draft.get("created_by"),
+            "llm_called": True,
+            "processing_time_ms": elapsed_ms,
             "match_score": 1.0,
             "reused_count": 0,
             "layout_signature": new_draft["layout_signature"],
