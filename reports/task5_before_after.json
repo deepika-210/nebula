@@ -1,0 +1,67 @@
+{
+  "generated_at": "2027-01-02T08:12:40.388917+00:00",
+  "total_samples": 45,
+  "total_fields": 215,
+  "targeted_category": "Recognition",
+  "accuracy_before_pct": 57.67,
+  "accuracy_after_pct": 73.49,
+  "accuracy_delta_pct": 15.82,
+  "wrong_before": 91,
+  "wrong_after": 57,
+  "wrong_delta": -34,
+  "targeted_before": 37,
+  "targeted_after": 20,
+  "targeted_delta": -17,
+  "no_regression": true,
+  "categories": [
+    {
+      "category": "Input quality",
+      "before_count": 23,
+      "before_pct": 25.3,
+      "after_count": 21,
+      "delta": -2
+    },
+    {
+      "category": "Preprocessing damage",
+      "before_count": 1,
+      "before_pct": 1.1,
+      "after_count": 1,
+      "delta": 0
+    },
+    {
+      "category": "Recognition",
+      "before_count": 37,
+      "before_pct": 40.7,
+      "after_count": 20,
+      "delta": -17
+    },
+    {
+      "category": "Template/mapping",
+      "before_count": 4,
+      "before_pct": 4.4,
+      "after_count": 4,
+      "delta": 0
+    },
+    {
+      "category": "Normalisation",
+      "before_count": 21,
+      "before_pct": 23.1,
+      "after_count": 6,
+      "delta": -15
+    },
+    {
+      "category": "Missed by checks",
+      "before_count": 2,
+      "before_pct": 2.2,
+      "after_count": 2,
+      "delta": 0
+    },
+    {
+      "category": "False alarm",
+      "before_count": 3,
+      "before_pct": 3.3,
+      "after_count": 3,
+      "delta": 0
+    }
+  ]
+}

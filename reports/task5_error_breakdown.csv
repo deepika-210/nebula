@@ -1,0 +1,92 @@
+sample_id,file_name,field_name,expected_value,predicted_value,confidence,template_id,error_category
+audio_20261219_115236_Trim1.m4a,20261219_115236_Trim1_clean.wav,transcript,not just written words true voice work is about range and performance every compelling nar...,beyond just reading words true voice work is about range and performance every compelling ...,0.836,audio_whisper_base,Recognition
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_1,bin,been,0.414,audio_whisper_base,Input quality
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_2,white,wider,0.414,audio_whisper_base,Input quality
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_3,at,than,0.414,audio_whisper_base,Input quality
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_4,m,it,0.414,audio_whisper_base,Input quality
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_5,eight,suits,0.414,audio_whisper_base,Input quality
+audio_s2_bwam8s.wav,s2_bwam8s_clean.wav,token_6,soon,<missing>,0.414,audio_whisper_base,Input quality
+audio_s2_lgas3p.wav,s2_lgas3p_clean.wav,token_1,lay,by,0.559,audio_whisper_base,Recognition
+audio_s2_lgas3p.wav,s2_lgas3p_clean.wav,token_4,s,s3,0.559,audio_whisper_base,Normalisation
+audio_s2_lgas3p.wav,s2_lgas3p_clean.wav,token_5,three,please,0.559,audio_whisper_base,Normalisation
+audio_s2_lgas3p.wav,s2_lgas3p_clean.wav,token_6,please,<missing>,0.559,audio_whisper_base,Recognition
+audio_s2_lgwg1n.wav,s2_lgwg1n_clean.wav,token_1,lay,like,0.619,audio_whisper_base,Recognition
+audio_s2_lgwg1n.wav,s2_lgwg1n_clean.wav,token_4,g,g1,0.619,audio_whisper_base,Normalisation
+audio_s2_lgwg1n.wav,s2_lgwg1n_clean.wav,token_5,one,now,0.619,audio_whisper_base,Normalisation
+audio_s2_lgwg1n.wav,s2_lgwg1n_clean.wav,token_6,now,<missing>,0.619,audio_whisper_base,Recognition
+audio_s2_lgwg4a.wav,s2_lgwg4a_clean.wav,token_1,lay,they,0.503,audio_whisper_base,Recognition
+audio_s2_lgwg4a.wav,s2_lgwg4a_clean.wav,token_2,green,cream,0.503,audio_whisper_base,Recognition
+audio_s2_lgwg4a.wav,s2_lgwg4a_clean.wav,token_4,g,jeep,0.503,audio_whisper_base,Recognition
+audio_s2_lgwg4a.wav,s2_lgwg4a_clean.wav,token_5,four,4,0.503,audio_whisper_base,Normalisation
+audio_s3_briz6p.wav,s3_briz6p_clean.wav,token_1,bin,been,0.641,audio_whisper_base,Recognition
+audio_s3_briz6p.wav,s3_briz6p_clean.wav,token_2,red,read,0.641,audio_whisper_base,Recognition
+audio_s3_briz6p.wav,s3_briz6p_clean.wav,token_4,z,z6,0.641,audio_whisper_base,Normalisation
+audio_s3_briz6p.wav,s3_briz6p_clean.wav,token_5,six,please,0.641,audio_whisper_base,Normalisation
+audio_s3_briz6p.wav,s3_briz6p_clean.wav,token_6,please,<missing>,0.641,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_1,bin,that,0.538,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_2,white,big,0.538,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_3,at,white,0.538,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_4,m,hat,0.538,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_5,seven,in,0.538,audio_whisper_base,Recognition
+audio_s3_bwam7s.wav,s3_bwam7s_clean.wav,token_6,soon,the,0.538,audio_whisper_base,Recognition
+audio_s3_bwam8p.wav,s3_bwam8p_clean.wav,token_1,bin,ben,0.496,audio_whisper_base,Recognition
+audio_s3_bwam8p.wav,s3_bwam8p_clean.wav,token_4,m,m8,0.496,audio_whisper_base,Normalisation
+audio_s3_bwam8p.wav,s3_bwam8p_clean.wav,token_5,eight,please,0.496,audio_whisper_base,Normalisation
+audio_s3_bwam8p.wav,s3_bwam8p_clean.wav,token_6,please,<missing>,0.496,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_1,bin,well,0.423,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_2,green,see,0.423,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_3,by,you,0.423,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_4,n,in,0.423,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_5,eight,the,0.423,audio_whisper_base,Recognition
+audio_s4_bgbn8a.wav,s4_bgbn8a_clean.wav,token_6,again,next,0.423,audio_whisper_base,Recognition
+audio_s4_lbbq5n.wav,s4_lbbq5n_clean.wav,token_1,lay,live,0.391,audio_whisper_base,Input quality
+audio_s4_lbbq5n.wav,s4_lbbq5n_clean.wav,token_4,q,q5,0.391,audio_whisper_base,Normalisation
+audio_s4_lbbq5n.wav,s4_lbbq5n_clean.wav,token_5,five,now,0.391,audio_whisper_base,Normalisation
+audio_s4_lbbq5n.wav,s4_lbbq5n_clean.wav,token_6,now,<missing>,0.391,audio_whisper_base,Input quality
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_1,lay,what,0.391,audio_whisper_base,Recognition
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_2,blue,do,0.391,audio_whisper_base,Recognition
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_3,in,you,0.391,audio_whisper_base,Recognition
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_4,x,want,0.391,audio_whisper_base,Recognition
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_5,one,to,0.391,audio_whisper_base,Recognition
+audio_s4_lbix1n.wav,s4_lbix1n_clean.wav,token_6,now,do,0.391,audio_whisper_base,Recognition
+audio_s6_pwax1p.wav,s6_pwax1p_clean.wav,token_2,white,wise,0.461,audio_whisper_base,Recognition
+audio_s6_pwax1p.wav,s6_pwax1p_clean.wav,token_4,x,x1,0.461,audio_whisper_base,Normalisation
+audio_s6_pwax1p.wav,s6_pwax1p_clean.wav,token_5,one,please,0.461,audio_whisper_base,Normalisation
+audio_s6_pwax1p.wav,s6_pwax1p_clean.wav,token_6,please,<missing>,0.461,audio_whisper_base,Recognition
+audio_s6_sbag3n.wav,s6_sbag3n_clean.wav,token_1,set,thats,0.533,audio_whisper_base,Recognition
+audio_s6_sbag3n.wav,s6_sbag3n_clean.wav,token_3,at,and,0.533,audio_whisper_base,Recognition
+audio_s6_sbag3n.wav,s6_sbag3n_clean.wav,token_4,g,g3,0.533,audio_whisper_base,Normalisation
+audio_s6_sbag3n.wav,s6_sbag3n_clean.wav,token_5,three,now,0.533,audio_whisper_base,Normalisation
+audio_s6_sbag3n.wav,s6_sbag3n_clean.wav,token_6,now,<missing>,0.533,audio_whisper_base,Recognition
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_1,set,subscribe,0.309,audio_whisper_base,Input quality
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_2,green,for,0.309,audio_whisper_base,Input quality
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_3,with,more,0.309,audio_whisper_base,Input quality
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_4,v,videos,0.309,audio_whisper_base,Input quality
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_5,seven,<missing>,0.309,audio_whisper_base,Input quality
+audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_6,now,<missing>,0.309,audio_whisper_base,Preprocessing damage
+pdf_01_clean_fee_receipt.pdf,01_clean_fee_receipt.pdf,total,15500.00,"15,500.00",1.0,tpl_university_fee_receipt_v1,Normalisation
+pdf_02_clean_cloud_invoice.pdf,02_clean_cloud_invoice.pdf,subtotal,600.00,$600.00,0.926,tpl_cloud_invoice_draft_v1,Normalisation
+pdf_02_clean_cloud_invoice.pdf,02_clean_cloud_invoice.pdf,total,660.00,$660.00,0.926,tpl_cloud_invoice_draft_v1,Normalisation
+pdf_03_multipage_vendor_invoice.pdf,03_multipage_vendor_invoice.pdf,invoice_no,NS-2026-7720,NS-2026-7720 (Continued),0.619,none,Recognition
+pdf_03_multipage_vendor_invoice.pdf,03_multipage_vendor_invoice.pdf,total,3255.00,<unmapped>,0.619,none,Template/mapping
+pdf_04_math_mismatch_fee_receipt.pdf,04_math_mismatch_fee_receipt.pdf,total,9500.00,<unmapped>,0.8,tpl_university_fee_receipt_v1,Template/mapping
+pdf_04_math_mismatch_fee_receipt.pdf,04_math_mismatch_fee_receipt.pdf,validation_status,FAILED,PASSED,0.8,tpl_university_fee_receipt_v1,Missed by checks
+pdf_05_missing_required_fields.pdf,05_missing_required_fields.pdf,total,10500.00,"10,500.00",0.796,tpl_university_fee_receipt_v1,Normalisation
+pdf_06_date_logic_conflict.pdf,06_date_logic_conflict.pdf,total,1100.00,"$1,100.00",0.774,tpl_cloud_invoice_draft_v1,Normalisation
+pdf_07_watermarked_draft_invoice.pdf,07_watermarked_draft_invoice.pdf,subtotal,3500.00,"$3,500.00",0.779,tpl_cloud_invoice_draft_v1,Normalisation
+pdf_07_watermarked_draft_invoice.pdf,07_watermarked_draft_invoice.pdf,total,3850.00,<unmapped>,0.779,tpl_cloud_invoice_draft_v1,Template/mapping
+pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,invoice_no,SCN-2026-0881,<no text layer>,0.0,none,Input quality
+pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,total,13747.00,<no text layer>,0.0,none,Input quality
+pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,validation_status,PASSED,SKIPPED_NO_TEXT,0.0,none,Input quality
+pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,receipt_no,CM-44910,<no text layer>,0.0,none,Input quality
+pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,total,2625.00,<no text layer>,0.0,none,Input quality
+pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,validation_status,PASSED,SKIPPED_NO_TEXT,0.0,none,Input quality
+pdf_10_multipage_tax_mismatch.pdf,10_multipage_tax_mismatch.pdf,total,6120.00,<unmapped>,0.684,none,Template/mapping
+pdf_10_multipage_tax_mismatch.pdf,10_multipage_tax_mismatch.pdf,validation_status,FAILED,PASSED,0.684,none,Missed by checks
+receipt_receipt_01.jpg,receipt_01.jpg,math_check_subtotal_plus_tax,total=60000.00,sub+tax=65455.00,0.9,cord_receipt_v2,False alarm
+receipt_receipt_02.jpg,receipt_02.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=18.3,0.061,cord_receipt_v2,Input quality
+receipt_receipt_04.jpg,receipt_04.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",brightness=73.6,0.876,cord_receipt_v2,Input quality
+receipt_receipt_05.jpg,receipt_05.jpg,math_check_subtotal_plus_tax,total=174600.00,sub+tax=194000.00,0.9,cord_receipt_v2,False alarm
+receipt_receipt_06.jpg,receipt_06.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=46.2,0.154,cord_receipt_v2,Input quality
+receipt_receipt_15.jpg,receipt_15.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=36.8,0.123,cord_receipt_v2,Input quality
+receipt_receipt_15.jpg,receipt_15.jpg,math_check_subtotal_plus_tax,total=281435.00,sub+tax=263585.00,0.9,cord_receipt_v2,False alarm
