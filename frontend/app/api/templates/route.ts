@@ -14,6 +14,12 @@ const OLLAMA_TAGS_URL =
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const LLM_PROVIDER = (process.env.LLM_PROVIDER || "auto").trim().toLowerCase();
 
+let cachedStore: {
+  path: string;
+  mtimeMs: number;
+  templates: DynamicTemplate[];
+} | null = null;
+
 async function readTemplatesStore(): Promise<{
   templates: DynamicTemplate[];
   source: string;
@@ -25,11 +31,24 @@ async function readTemplatesStore(): Promise<{
 
   for (const candidate of candidates) {
     try {
+      const st = await fs.stat(/*turbopackIgnore: true*/ candidate);
+      if (
+        cachedStore &&
+        cachedStore.path === candidate &&
+        cachedStore.mtimeMs === st.mtimeMs
+      ) {
+        return {
+          templates: cachedStore.templates,
+          source: "templates/store.json",
+        };
+      }
       const raw = await fs.readFile(/*turbopackIgnore: true*/ candidate, "utf-8");
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
+        const templates = parsed as DynamicTemplate[];
+        cachedStore = { path: candidate, mtimeMs: st.mtimeMs, templates };
         return {
-          templates: parsed as DynamicTemplate[],
+          templates,
           source: "templates/store.json",
         };
       }

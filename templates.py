@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import difflib
 import hashlib
 import json
@@ -44,6 +45,70 @@ OLLAMA_HEALTH_CACHE_TTL_SECONDS = 45.0
 OLLAMA_HEALTH_TIMEOUT_SECONDS = 1.5
 
 _OLLAMA_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+_STORE_CACHE: dict[str, tuple[int, int, list[dict[str, Any]]]] = {}
+
+# Lightweight local label-alias dictionary so common synonym variations match
+# locally without invoking Ollama or Gemini.
+LABEL_ALIASES: dict[str, set[str]] = {
+    "total": {
+        "total",
+        "total paid",
+        "total due",
+        "grand total",
+        "printed total",
+        "printed grand total",
+        "net payable",
+        "amount charged",
+        "amount due",
+        "balance due",
+        "final total",
+        "total amount",
+    },
+    "subtotal": {
+        "subtotal",
+        "sub total",
+        "sub-total",
+        "combined subtotal",
+        "items subtotal",
+        "net subtotal",
+    },
+    "tax": {
+        "tax",
+        "gst",
+        "vat",
+        "sales tax",
+        "tax gst",
+        "total tax",
+    },
+    "issue_date": {
+        "issue date",
+        "invoice date",
+        "bill date",
+        "date",
+        "dated",
+        "receipt date",
+    },
+    "due_date": {
+        "due date",
+        "payment due",
+        "pay by",
+        "expiry date",
+    },
+    "invoice_no": {
+        "invoice no",
+        "invoice number",
+        "inv no",
+        "bill no",
+        "receipt no",
+        "receipt number",
+    },
+}
+
+_ALIAS_TO_CANONICAL: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in LABEL_ALIASES.items()
+    for alias in aliases
+}
 
 OLLAMA_FORMAT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -110,18 +175,156 @@ def _normalize_token(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def clear_store_cache() -> None:
+    """Clear the in-memory mtime-checked template store cache."""
+    _STORE_CACHE.clear()
+
+
+def resolve_label_alias(label: str) -> str:
+    """Map common invoice/receipt label synonyms to a canonical field key."""
+    norm = _normalize_token(label)
+    if norm in _ALIAS_TO_CANONICAL:
+        return _ALIAS_TO_CANONICAL[norm]
+    # Handle percentage-suffixed labels like "tax 10" or "gst 18"
+    stripped = re.sub(r"\s+\d+(?:\.\d+)?$", "", norm).strip()
+    if stripped in _ALIAS_TO_CANONICAL:
+        return _ALIAS_TO_CANONICAL[stripped]
+    return norm
+
+
+def normalize_currency_amount(value: Any) -> float | None:
+    """Strip currency symbols/words/commas/stray OCR whitespace and parse float."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    # Remove currency codes/symbols, '/-', and stray whitespace inside tokens
+    text = re.sub(r"(?i)(?<!\w)(?:INR|USD|EUR|GBP|Rs\.?|MRP)(?!\w)", "", text)
+    text = re.sub(r"[$€£₹]", "", text)
+    text = text.replace("/-", "")
+    text = re.sub(r"\s+", "", text).strip()
+    if not text:
+        return None
+    # Indonesian / European dot-thousands (e.g. 60.000 -> 60000)
+    if re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+", text):
+        text = text.replace(".", "")
+    else:
+        text = text.replace(",", "")
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def normalize_date_iso(value: Any) -> str | None:
+    """Standardize common date formats to ``YYYY-MM-DD``."""
+    if value is None:
+        return None
+    s = re.sub(r"\s+", " ", str(value)).strip()
+    if not s:
+        return None
+    # Strip ordinal suffixes (1st, 2nd, 3rd, 4th)
+    s_clean = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)\b", r"\1", s, flags=re.I)
+    for fmt in (
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%m/%d/%Y",
+        "%d %b %Y",
+        "%d %B %Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+        "%b %d %Y",
+        "%d-%b-%Y",
+    ):
+        try:
+            return datetime.strptime(s_clean, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def check_arithmetic_consistency(
+    subtotal: Any = None,
+    tax: Any = None,
+    total: Any = None,
+    *,
+    line_items: list[float] | None = None,
+    tolerance_pct: float = 0.005,
+) -> dict[str, Any]:
+    """Sanity-check ``subtotal + tax ≈ total`` (or ``sum(line_items) ≈ total``)."""
+    tot_n = normalize_currency_amount(total)
+    sub_n = normalize_currency_amount(subtotal)
+    tax_n = normalize_currency_amount(tax) if tax is not None else 0.0
+
+    if tot_n is None:
+        return {"checked": False, "passed": True, "reason": "No total value present"}
+
+    # Check subtotal + tax ≈ total when subtotal is present
+    if sub_n is not None:
+        expected = round(sub_n + (tax_n or 0.0), 2)
+        diff = round(abs(expected - tot_n), 2)
+        tol = max(0.01, abs(tot_n) * tolerance_pct)
+        passed = diff <= tol
+        return {
+            "checked": True,
+            "passed": passed,
+            "expected_total": expected,
+            "actual_total": tot_n,
+            "diff": diff,
+            "reason": (
+                "OK"
+                if passed
+                else f"subtotal ({sub_n:.2f}) + tax ({(tax_n or 0.0):.2f}) = {expected:.2f} != total ({tot_n:.2f})"
+            ),
+        }
+
+    # Check sum(line_items) ≈ total when itemized amounts are supplied
+    if line_items:
+        item_sum = round(sum(float(x) for x in line_items), 2)
+        diff = round(abs(item_sum - tot_n), 2)
+        tol = max(0.01, abs(tot_n) * tolerance_pct)
+        passed = diff <= tol
+        return {
+            "checked": True,
+            "passed": passed,
+            "expected_total": item_sum,
+            "actual_total": tot_n,
+            "diff": diff,
+            "reason": (
+                "OK"
+                if passed
+                else f"sum(items) = {item_sum:.2f} != printed total ({tot_n:.2f})"
+            ),
+        }
+
+    return {"checked": False, "passed": True, "reason": "Insufficient numeric fields"}
+
+
 def load_store(store_path: str | Path = DEFAULT_STORE_PATH) -> list[dict[str, Any]]:
-    """Load templates from JSON store, returning an empty list if absent."""
+    """Load templates from JSON store using an in-memory ``mtime`` cache."""
     path = Path(store_path)
     if not path.exists():
         return []
+    key = str(path.resolve())
     try:
+        st = path.stat()
+        cached = _STORE_CACHE.get(key)
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            return copy.deepcopy(cached[2])
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, list):
-            return data
-        if isinstance(data, dict) and isinstance(data.get("templates"), list):
-            return data["templates"]
-        return []
+            templates = data
+        elif isinstance(data, dict) and isinstance(data.get("templates"), list):
+            templates = data["templates"]
+        else:
+            templates = []
+        _STORE_CACHE[key] = (st.st_mtime_ns, st.st_size, copy.deepcopy(templates))
+        return templates
     except (json.JSONDecodeError, OSError):
         return []
 
@@ -130,13 +333,22 @@ def save_store(
     templates: list[dict[str, Any]],
     store_path: str | Path = DEFAULT_STORE_PATH,
 ) -> None:
-    """Atomically write template list to ``store_path``."""
+    """Atomically write template list to ``store_path`` and refresh cache."""
     path = Path(store_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(".json.tmp")
     payload = json.dumps(templates, indent=2, ensure_ascii=False) + "\n"
     tmp_path.write_text(payload, encoding="utf-8")
     tmp_path.replace(path)
+    try:
+        st = path.stat()
+        _STORE_CACHE[str(path.resolve())] = (
+            st.st_mtime_ns,
+            st.st_size,
+            copy.deepcopy(templates),
+        )
+    except OSError:
+        _STORE_CACHE.pop(str(path.resolve()), None)
 
 
 def extract_document_structure(raw_text: str) -> dict[str, Any]:
@@ -148,7 +360,8 @@ def extract_document_structure(raw_text: str) -> dict[str, Any]:
 
     for idx, line in enumerate(lines):
         # Explicit key-value separator (`Label: Value` or `Label = Value`)
-        m = re.match(r"^([A-Za-z][A-Za-z0-9\s/#&().-]{1,42}?)\s*[:=]\s*(.*)$", line)
+        # Allows `%`, `$`, `,` inside labels like `Tax (10%):` or `Subtotal (Actual 5,400.00):`
+        m = re.match(r"^([A-Za-z][A-Za-z0-9\s/#&().,%$-]{1,48}?)\s*[:=]\s*(.*)$", line)
         if m:
             label = m.group(1).strip()
             value = m.group(2).strip()
@@ -293,17 +506,12 @@ def _validate_value_type(value: str | None, expected_type: str) -> tuple[bool, s
     t = expected_type.lower().strip()
 
     if t == "number":
-        compact = re.sub(r"\s+", " ", v)
-        if _NUMBER_RE.match(compact):
-            return True, "Valid number"
-        # Allow numbers prefixed by currency symbol or words like 'INR 1200'
-        stripped = re.sub(r"^(?:INR|USD|EUR|GBP|Rs\.?)\s*", "", compact, flags=re.I)
-        if _NUMBER_RE.match(stripped):
+        if normalize_currency_amount(v) is not None:
             return True, "Valid number"
         return False, f"Value '{v}' is not a valid number"
 
     if t == "date":
-        if any(pat.match(v) for pat in _DATE_PATTERNS):
+        if normalize_date_iso(v) is not None or any(pat.match(v) for pat in _DATE_PATTERNS):
             return True, "Valid date"
         return False, f"Value '{v}' does not match a recognized date format"
 
@@ -328,6 +536,18 @@ def _find_source_label_in_text(
     for lbl, val in struct["kv_pairs"].items():
         if _normalize_token(lbl) == target:
             return True, lbl, val, "Exact label match"
+
+    # 1b. Local alias-dictionary match (e.g. 'Grand Total' / 'Net Payable' -> 'Total Due')
+    target_canon = resolve_label_alias(source_label)
+    if target_canon in LABEL_ALIASES:
+        for lbl, val in struct["kv_pairs"].items():
+            if resolve_label_alias(lbl) == target_canon:
+                return (
+                    True,
+                    lbl,
+                    val,
+                    f"Alias match ('{source_label}' -> '{lbl}' via '{target_canon}')",
+                )
 
     # 2. Substring presence check in raw lines
     norm_raw = _normalize_token(raw_text)

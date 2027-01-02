@@ -1,46 +1,46 @@
 {
-  "generated_at": "2027-01-02T08:12:40.350674+00:00",
+  "generated_at": "2027-01-02T08:20:52.509621+00:00",
   "total_samples": 45,
   "total_fields": 215,
-  "correct_fields": 158,
-  "wrong_fields": 57,
-  "accuracy_pct": 73.49,
+  "correct_fields": 169,
+  "wrong_fields": 46,
+  "accuracy_pct": 78.6,
   "largest_category": "Input quality",
   "category_breakdown": [
     {
       "category": "Input quality",
       "count": 21,
-      "pct_share": 36.8
+      "pct_share": 45.7
     },
     {
       "category": "Preprocessing damage",
       "count": 1,
-      "pct_share": 1.8
+      "pct_share": 2.2
     },
     {
       "category": "Recognition",
-      "count": 20,
-      "pct_share": 35.1
+      "count": 21,
+      "pct_share": 45.7
     },
     {
       "category": "Template/mapping",
-      "count": 4,
-      "pct_share": 7.0
+      "count": 0,
+      "pct_share": 0.0
     },
     {
       "category": "Normalisation",
-      "count": 6,
-      "pct_share": 10.5
+      "count": 0,
+      "pct_share": 0.0
     },
     {
       "category": "Missed by checks",
-      "count": 2,
-      "pct_share": 3.5
+      "count": 0,
+      "pct_share": 0.0
     },
     {
       "category": "False alarm",
       "count": 3,
-      "pct_share": 5.3
+      "pct_share": 6.5
     }
   ],
   "errors": [
@@ -355,36 +355,6 @@
       "error_category": "Preprocessing damage"
     },
     {
-      "sample_id": "pdf_01_clean_fee_receipt.pdf",
-      "file_name": "01_clean_fee_receipt.pdf",
-      "field_name": "total",
-      "expected_value": "15500.00",
-      "predicted_value": "15,500.00",
-      "confidence": 1.0,
-      "template_id": "tpl_university_fee_receipt_v1",
-      "error_category": "Normalisation"
-    },
-    {
-      "sample_id": "pdf_02_clean_cloud_invoice.pdf",
-      "file_name": "02_clean_cloud_invoice.pdf",
-      "field_name": "subtotal",
-      "expected_value": "600.00",
-      "predicted_value": "$600.00",
-      "confidence": 0.926,
-      "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Normalisation"
-    },
-    {
-      "sample_id": "pdf_02_clean_cloud_invoice.pdf",
-      "file_name": "02_clean_cloud_invoice.pdf",
-      "field_name": "total",
-      "expected_value": "660.00",
-      "predicted_value": "$660.00",
-      "confidence": 0.926,
-      "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Normalisation"
-    },
-    {
       "sample_id": "pdf_03_multipage_vendor_invoice.pdf",
       "file_name": "03_multipage_vendor_invoice.pdf",
       "field_name": "invoice_no",
@@ -395,74 +365,14 @@
       "error_category": "Recognition"
     },
     {
-      "sample_id": "pdf_03_multipage_vendor_invoice.pdf",
-      "file_name": "03_multipage_vendor_invoice.pdf",
-      "field_name": "total",
-      "expected_value": "3255.00",
-      "predicted_value": "<unmapped>",
-      "confidence": 0.619,
-      "template_id": "none",
-      "error_category": "Template/mapping"
-    },
-    {
-      "sample_id": "pdf_04_math_mismatch_fee_receipt.pdf",
-      "file_name": "04_math_mismatch_fee_receipt.pdf",
-      "field_name": "total",
-      "expected_value": "9500.00",
-      "predicted_value": "<unmapped>",
-      "confidence": 0.8,
-      "template_id": "tpl_university_fee_receipt_v1",
-      "error_category": "Template/mapping"
-    },
-    {
-      "sample_id": "pdf_04_math_mismatch_fee_receipt.pdf",
-      "file_name": "04_math_mismatch_fee_receipt.pdf",
-      "field_name": "validation_status",
-      "expected_value": "FAILED",
-      "predicted_value": "PASSED",
-      "confidence": 0.8,
-      "template_id": "tpl_university_fee_receipt_v1",
-      "error_category": "Missed by checks"
-    },
-    {
-      "sample_id": "pdf_05_missing_required_fields.pdf",
-      "file_name": "05_missing_required_fields.pdf",
-      "field_name": "total",
-      "expected_value": "10500.00",
-      "predicted_value": "10,500.00",
-      "confidence": 0.796,
-      "template_id": "tpl_university_fee_receipt_v1",
-      "error_category": "Normalisation"
-    },
-    {
-      "sample_id": "pdf_06_date_logic_conflict.pdf",
-      "file_name": "06_date_logic_conflict.pdf",
-      "field_name": "total",
-      "expected_value": "1100.00",
-      "predicted_value": "$1,100.00",
-      "confidence": 0.774,
-      "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Normalisation"
-    },
-    {
-      "sample_id": "pdf_07_watermarked_draft_invoice.pdf",
-      "file_name": "07_watermarked_draft_invoice.pdf",
-      "field_name": "subtotal",
-      "expected_value": "3500.00",
-      "predicted_value": "$3,500.00",
-      "confidence": 0.779,
-      "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Normalisation"
-    },
-    {
       "sample_id": "pdf_07_watermarked_draft_invoice.pdf",
       "file_name": "07_watermarked_draft_invoice.pdf",
       "field_name": "total",
       "expected_value": "3850.00",
-      "predicted_value": "<unmapped>",
+      "predicted_value": "$3,850.00 CONFIDENTIAL DRAFT",
       "confidence": 0.779,
       "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Template/mapping"
+      "error_category": "Recognition"
     },
     {
       "sample_id": "pdf_08_blurry_scanned_invoice.pdf",
@@ -523,26 +433,6 @@
       "confidence": 0.0,
       "template_id": "none",
       "error_category": "Input quality"
-    },
-    {
-      "sample_id": "pdf_10_multipage_tax_mismatch.pdf",
-      "file_name": "10_multipage_tax_mismatch.pdf",
-      "field_name": "total",
-      "expected_value": "6120.00",
-      "predicted_value": "<unmapped>",
-      "confidence": 0.684,
-      "template_id": "none",
-      "error_category": "Template/mapping"
-    },
-    {
-      "sample_id": "pdf_10_multipage_tax_mismatch.pdf",
-      "file_name": "10_multipage_tax_mismatch.pdf",
-      "field_name": "validation_status",
-      "expected_value": "FAILED",
-      "predicted_value": "PASSED",
-      "confidence": 0.684,
-      "template_id": "none",
-      "error_category": "Missed by checks"
     },
     {
       "sample_id": "receipt_receipt_01.jpg",
@@ -615,6 +505,8 @@
       "error_category": "False alarm"
     }
   ],
+  "elapsed_ms": 725.83,
+  "avg_latency_ms": 16.13,
   "track_summary": {
     "audio": {
       "samples": 15,
@@ -623,7 +515,7 @@
     },
     "pdfs": {
       "samples": 10,
-      "correct": 38,
+      "correct": 49,
       "total": 57
     },
     "receipts": {

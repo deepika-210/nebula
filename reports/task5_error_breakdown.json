@@ -1,5 +1,5 @@
 {
-  "generated_at": "2027-01-02T08:12:38.216493+00:00",
+  "generated_at": "2027-01-02T08:20:50.783116+00:00",
   "total_samples": 45,
   "total_fields": 215,
   "correct_fields": 124,
@@ -19,18 +19,18 @@
     },
     {
       "category": "Recognition",
-      "count": 37,
-      "pct_share": 40.7
+      "count": 38,
+      "pct_share": 41.8
     },
     {
       "category": "Template/mapping",
-      "count": 4,
-      "pct_share": 4.4
+      "count": 2,
+      "pct_share": 2.2
     },
     {
       "category": "Normalisation",
-      "count": 21,
-      "pct_share": 23.1
+      "count": 22,
+      "pct_share": 24.2
     },
     {
       "category": "Missed by checks",
@@ -749,10 +749,10 @@
       "file_name": "04_math_mismatch_fee_receipt.pdf",
       "field_name": "total",
       "expected_value": "9500.00",
-      "predicted_value": "<unmapped>",
+      "predicted_value": "9,500.00",
       "confidence": 0.8,
       "template_id": "tpl_university_fee_receipt_v1",
-      "error_category": "Template/mapping"
+      "error_category": "Normalisation"
     },
     {
       "sample_id": "pdf_04_math_mismatch_fee_receipt.pdf",
@@ -799,10 +799,10 @@
       "file_name": "07_watermarked_draft_invoice.pdf",
       "field_name": "total",
       "expected_value": "3850.00",
-      "predicted_value": "<unmapped>",
+      "predicted_value": "$3,850.00 CONFIDENTIAL DRAFT",
       "confidence": 0.779,
       "template_id": "tpl_cloud_invoice_draft_v1",
-      "error_category": "Template/mapping"
+      "error_category": "Recognition"
     },
     {
       "sample_id": "pdf_08_blurry_scanned_invoice.pdf",
@@ -870,7 +870,7 @@
       "field_name": "total",
       "expected_value": "6120.00",
       "predicted_value": "<unmapped>",
-      "confidence": 0.684,
+      "confidence": 0.707,
       "template_id": "none",
       "error_category": "Template/mapping"
     },
@@ -880,7 +880,7 @@
       "field_name": "validation_status",
       "expected_value": "FAILED",
       "predicted_value": "PASSED",
-      "confidence": 0.684,
+      "confidence": 0.707,
       "template_id": "none",
       "error_category": "Missed by checks"
     },
@@ -955,6 +955,8 @@
       "error_category": "False alarm"
     }
   ],
+  "elapsed_ms": 626.87,
+  "avg_latency_ms": 13.93,
   "track_summary": {
     "audio": {
       "samples": 15,

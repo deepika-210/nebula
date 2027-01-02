@@ -30,25 +30,14 @@ audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_3,with,more,0.309,audio_whisper_ba
 audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_4,v,videos,0.309,audio_whisper_base,Input quality
 audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_5,seven,<missing>,0.309,audio_whisper_base,Input quality
 audio_s6_sgwv7n.wav,s6_sgwv7n_clean.wav,token_6,now,<missing>,0.309,audio_whisper_base,Preprocessing damage
-pdf_01_clean_fee_receipt.pdf,01_clean_fee_receipt.pdf,total,15500.00,"15,500.00",1.0,tpl_university_fee_receipt_v1,Normalisation
-pdf_02_clean_cloud_invoice.pdf,02_clean_cloud_invoice.pdf,subtotal,600.00,$600.00,0.926,tpl_cloud_invoice_draft_v1,Normalisation
-pdf_02_clean_cloud_invoice.pdf,02_clean_cloud_invoice.pdf,total,660.00,$660.00,0.926,tpl_cloud_invoice_draft_v1,Normalisation
 pdf_03_multipage_vendor_invoice.pdf,03_multipage_vendor_invoice.pdf,invoice_no,NS-2026-7720,NS-2026-7720 (Continued),0.619,none,Recognition
-pdf_03_multipage_vendor_invoice.pdf,03_multipage_vendor_invoice.pdf,total,3255.00,<unmapped>,0.619,none,Template/mapping
-pdf_04_math_mismatch_fee_receipt.pdf,04_math_mismatch_fee_receipt.pdf,total,9500.00,<unmapped>,0.8,tpl_university_fee_receipt_v1,Template/mapping
-pdf_04_math_mismatch_fee_receipt.pdf,04_math_mismatch_fee_receipt.pdf,validation_status,FAILED,PASSED,0.8,tpl_university_fee_receipt_v1,Missed by checks
-pdf_05_missing_required_fields.pdf,05_missing_required_fields.pdf,total,10500.00,"10,500.00",0.796,tpl_university_fee_receipt_v1,Normalisation
-pdf_06_date_logic_conflict.pdf,06_date_logic_conflict.pdf,total,1100.00,"$1,100.00",0.774,tpl_cloud_invoice_draft_v1,Normalisation
-pdf_07_watermarked_draft_invoice.pdf,07_watermarked_draft_invoice.pdf,subtotal,3500.00,"$3,500.00",0.779,tpl_cloud_invoice_draft_v1,Normalisation
-pdf_07_watermarked_draft_invoice.pdf,07_watermarked_draft_invoice.pdf,total,3850.00,<unmapped>,0.779,tpl_cloud_invoice_draft_v1,Template/mapping
+pdf_07_watermarked_draft_invoice.pdf,07_watermarked_draft_invoice.pdf,total,3850.00,"$3,850.00 CONFIDENTIAL DRAFT",0.779,tpl_cloud_invoice_draft_v1,Recognition
 pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,invoice_no,SCN-2026-0881,<no text layer>,0.0,none,Input quality
 pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,total,13747.00,<no text layer>,0.0,none,Input quality
 pdf_08_blurry_scanned_invoice.pdf,08_blurry_scanned_invoice.pdf,validation_status,PASSED,SKIPPED_NO_TEXT,0.0,none,Input quality
 pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,receipt_no,CM-44910,<no text layer>,0.0,none,Input quality
 pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,total,2625.00,<no text layer>,0.0,none,Input quality
 pdf_09_shadowed_low_light_receipt.pdf,09_shadowed_low_light_receipt.pdf,validation_status,PASSED,SKIPPED_NO_TEXT,0.0,none,Input quality
-pdf_10_multipage_tax_mismatch.pdf,10_multipage_tax_mismatch.pdf,total,6120.00,<unmapped>,0.684,none,Template/mapping
-pdf_10_multipage_tax_mismatch.pdf,10_multipage_tax_mismatch.pdf,validation_status,FAILED,PASSED,0.684,none,Missed by checks
 receipt_receipt_01.jpg,receipt_01.jpg,math_check_subtotal_plus_tax,total=60000.00,sub+tax=65455.00,0.9,cord_receipt_v2,False alarm
 receipt_receipt_02.jpg,receipt_02.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",sharpness=18.3,0.061,cord_receipt_v2,Input quality
 receipt_receipt_04.jpg,receipt_04.jpg,image_quality,"clear (>=50 sharp, >=75 bright)",brightness=73.6,0.876,cord_receipt_v2,Input quality

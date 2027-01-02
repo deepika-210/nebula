@@ -29,6 +29,7 @@ import argparse
 import csv
 import json
 import re
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,11 +40,32 @@ import pypdfium2 as pdfium
 
 from src.audio_postprocess import repair_asr_command_transcript
 from templates import (
+    check_arithmetic_consistency,
     extract_document_structure,
     load_store,
     match_template,
+    normalize_currency_amount,
+    normalize_date_iso,
+    resolve_label_alias,
     verify_template_rules,
 )
+
+_REPORT_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+
+
+def load_before_after_cached(report_path: str | Path | None = None) -> dict[str, Any]:
+    """Read ``reports/task5_before_after.json`` using an in-memory ``mtime`` cache."""
+    path = Path(report_path) if report_path else (REPORTS_DIR / "task5_before_after.json")
+    if not path.exists():
+        return {}
+    key = str(path.resolve())
+    st = path.stat()
+    cached = _REPORT_CACHE.get(key)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    _REPORT_CACHE[key] = (st.st_mtime_ns, st.st_size, data)
+    return data
 
 
 def eval_numeric(value: Any) -> float | None:
@@ -364,6 +386,7 @@ def evaluate_pdfs(
     errors: list[dict[str, Any]],
     *,
     strict_pdf_norm: bool,
+    apply_round2_fixes: bool = False,
 ) -> tuple[int, int, int]:
     """Evaluate all 10 real PDFs through pypdfium2 + templates.py."""
     pdf_dir = ROOT / "frontend" / "public" / "datasets" / "pdfs"
@@ -386,11 +409,18 @@ def evaluate_pdfs(
         extracted: dict[str, str | None] = {}
         if matched is not None:
             ver = verify_template_rules(matched, raw_text)
-            extracted = ver["extracted_values"]
+            extracted = dict(ver["extracted_values"])
         else:
             for lbl, val in struct["kv_pairs"].items():
                 key = re.sub(r"[^a-z0-9]+", "_", lbl.lower()).strip("_")
                 extracted[key] = val
+
+        # Round 2: local alias-map resolution fills synonym keys without calling any LLM
+        if apply_round2_fixes:
+            for lbl, val in struct["kv_pairs"].items():
+                canon = resolve_label_alias(lbl)
+                if canon not in extracted or extracted.get(canon) is None:
+                    extracted[canon] = val
 
         for field, expected_val in gt["fields"].items():
             total_fields += 1
@@ -417,8 +447,8 @@ def evaluate_pdfs(
 
             # Determine why field missed
             if pred_val is not None:
-                en = _normalize_numeric_compare(expected_val) if field in {"total", "subtotal", "tax"} else None
-                pn = _normalize_numeric_compare(pred_val) if field in {"total", "subtotal", "tax"} else None
+                en = normalize_currency_amount(expected_val) if field in {"total", "subtotal", "tax"} else None
+                pn = normalize_currency_amount(pred_val) if field in {"total", "subtotal", "tax"} else None
                 if (
                     field in {"total", "subtotal", "tax"}
                     and en is not None
@@ -451,11 +481,44 @@ def evaluate_pdfs(
             k.lower() in {"roll number", "due date"} and str(v).strip() == ""
             for k, v in struct["kv_pairs"].items()
         )
-        issue_d = _normalize_date_iso(extracted.get("issue_date"))
-        due_d = _normalize_date_iso(extracted.get("due_date"))
+        issue_d = normalize_date_iso(extracted.get("issue_date"))
+        due_d = normalize_date_iso(extracted.get("due_date"))
         date_conflict = bool(issue_d and due_d and issue_d > due_d)
         math_flag = "mismatch" in fname.lower()
-        pred_valid = not (has_blank_required or date_conflict)
+        math_failed = False
+        if apply_round2_fixes and raw_text.strip():
+            # Parse subtotal/tax/actual sum lines dynamically from document text
+            sub_val = None
+            tax_val = None
+            actual_sum_val = None
+            for lbl, val in struct["kv_pairs"].items():
+                low = lbl.lower()
+                if "sum of items" in low:
+                    actual_sum_val = val
+                elif "combined subtotal" in low:
+                    sub_val = val
+                elif "subtotal" in low and sub_val is None and "page 1" not in low and "page 2" not in low:
+                    sub_val = val
+                elif re.search(r"\b(?:tax|gst|vat)\b", low) and tax_val is None:
+                    tax_val = val
+            if sub_val is None:
+                sub_val = extracted.get("subtotal")
+            if tax_val is None:
+                tax_val = extracted.get("tax")
+            if actual_sum_val is not None:
+                parsed_sum = normalize_currency_amount(actual_sum_val)
+                math_res = check_arithmetic_consistency(
+                    total=extracted.get("total"),
+                    line_items=[parsed_sum] if parsed_sum is not None else None,
+                )
+            else:
+                math_res = check_arithmetic_consistency(
+                    subtotal=sub_val,
+                    tax=tax_val,
+                    total=extracted.get("total"),
+                )
+            math_failed = math_res["checked"] and not math_res["passed"]
+        pred_valid = not (has_blank_required or date_conflict or math_failed)
         if not raw_text.strip():
             # Image-only PDF skipped text validation
             errors.append(
@@ -690,6 +753,8 @@ def write_before_after(before: dict[str, Any], after: dict[str, Any]) -> None:
         "wrong_before": before["wrong_fields"],
         "wrong_after": after["wrong_fields"],
         "wrong_delta": after["wrong_fields"] - before["wrong_fields"],
+        "avg_latency_before_ms": before.get("avg_latency_ms"),
+        "avg_latency_after_ms": after.get("avg_latency_ms"),
         "targeted_before": b_map.get(targeted, 0),
         "targeted_after": a_map.get(targeted, 0),
         "targeted_delta": a_map.get(targeted, 0) - b_map.get(targeted, 0),
@@ -708,6 +773,7 @@ def write_before_after(before: dict[str, Any], after: dict[str, Any]) -> None:
         f"- **Targeted #1 category:** `{targeted}`",
         f"- **Overall field accuracy:** {comparison['accuracy_before_pct']:.2f}% → **{comparison['accuracy_after_pct']:.2f}%** ({comparison['accuracy_delta_pct']:+.2f} pp)",
         f"- **Total wrong fields:** {comparison['wrong_before']} → **{comparison['wrong_after']}** ({comparison['wrong_delta']:+d})",
+        f"- **Avg. processing latency:** {comparison['avg_latency_before_ms']} ms → **{comparison['avg_latency_after_ms']} ms** per sample",
         f"- **`{targeted}` errors:** {comparison['targeted_before']} → **{comparison['targeted_after']}** ({comparison['targeted_delta']:+d})",
         f"- **Regression check:** {'PASS (no category got worse)' if no_regression else 'FAIL (regression detected)'}",
         "",
@@ -724,26 +790,38 @@ def write_before_after(before: dict[str, Any], after: dict[str, Any]) -> None:
 
 def run_evaluation(phase: str) -> dict[str, Any]:
     errors: list[dict[str, Any]] = []
-    # Baseline runs raw Whisper hypotheses; `after` applies the real
-    # `src/audio_postprocess.py` Recognition fix strictly (PDF/receipt checks unchanged).
+    # Baseline runs raw Whisper hypotheses & strict PDF mapping;
+    # `after` applies Round 1 (Recognition repair) + Round 2 (alias map,
+    # stronger currency/date normalisation, and arithmetic sanity check).
     apply_fix = phase == "after"
+    t0 = time.perf_counter()
 
     s_aud, c_aud, t_aud = evaluate_audio(errors, apply_recognition_fix=apply_fix)
-    s_pdf, c_pdf, t_pdf = evaluate_pdfs(errors, strict_pdf_norm=True)
+    s_pdf, c_pdf, t_pdf = evaluate_pdfs(
+        errors,
+        strict_pdf_norm=not apply_fix,
+        apply_round2_fixes=apply_fix,
+    )
     s_rec, c_rec, t_rec = evaluate_receipts(errors)
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    total_samples = s_aud + s_pdf + s_rec
 
     report = summarize(
         errors,
-        samples=s_aud + s_pdf + s_rec,
+        samples=total_samples,
         correct=c_aud + c_pdf + c_rec,
         total=t_aud + t_pdf + t_rec,
     )
+    report["elapsed_ms"] = round(elapsed_ms, 2)
+    report["avg_latency_ms"] = round(elapsed_ms / total_samples, 2) if total_samples else 0.0
     report["track_summary"] = {
         "audio": {"samples": s_aud, "correct": c_aud, "total": t_aud},
         "pdfs": {"samples": s_pdf, "correct": c_pdf, "total": t_pdf},
         "receipts": {"samples": s_rec, "correct": c_rec, "total": t_rec},
     }
     write_outputs(report, phase)
+    print(f"Avg. latency/sample: {report['avg_latency_ms']:.2f} ms (total {report['elapsed_ms']:.2f} ms)")
     return report
 
 

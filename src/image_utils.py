@@ -27,7 +27,7 @@ SUPPORTED_DOCUMENT_EXTENSIONS = IMAGE_EXTENSIONS | PDF_EXTENSIONS
 # Formats cv2.imencode handles natively while keeping matching extension.
 OPENCV_OUTPUT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
-MAX_IMAGE_SIDE = 3000
+MAX_IMAGE_SIDE = 1800
 MIN_PDF_TEXT_CHARS = 12
 DEFAULT_PDF_DPI = 250
 
