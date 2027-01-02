@@ -1,26 +1,54 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/authOptions";
 import {
+  computeCategoryCounts,
   computeKpis,
   createRecord,
   readAllRecords,
   type CreateRecordInput,
 } from "@/lib/db";
 
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function GET() {
+  await connection();
   try {
-    const records = readAllRecords();
+    const records = await readAllRecords();
     const kpis = computeKpis(records);
-    return NextResponse.json({ records, kpis });
+    const counts = computeCategoryCounts(records);
+    return NextResponse.json(
+      { records, kpis, counts },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.error("GET /api/records failed:", error);
-    return NextResponse.json(
-      { error: "Failed to load records from database." },
-      { status: 500 }
+    const message = getErrorMessage(
+      error,
+      "Failed to load records from database."
     );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) {
+    return NextResponse.json(
+      { error: "Unauthorized. Please sign in with Google to save records." },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = (await request.json()) as Partial<CreateRecordInput>;
     if (!body.fileName || typeof body.fileName !== "string") {
@@ -30,7 +58,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const record = createRecord({
+    const record = await createRecord({
       id: body.id,
       fileName: body.fileName,
       mimeType: body.mimeType || "application/octet-stream",
@@ -74,15 +102,17 @@ export async function POST(request: Request) {
         ? body.waveformPeaks
         : [],
       extractedJson: body.extractedJson ?? {},
+      userEmail: session.user.email ?? null,
     });
 
-    const kpis = computeKpis(readAllRecords());
+    const kpis = computeKpis(await readAllRecords());
     return NextResponse.json({ record, kpis }, { status: 201 });
   } catch (error) {
     console.error("POST /api/records failed:", error);
-    return NextResponse.json(
-      { error: "Failed to save record to database." },
-      { status: 500 }
+    const message = getErrorMessage(
+      error,
+      "Failed to save record to database."
     );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

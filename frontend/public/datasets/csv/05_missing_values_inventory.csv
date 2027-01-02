@@ -1,0 +1,8 @@
+SKU,Item_Name,Category,Quantity,Unit_Price,Supplier,Last_Restocked
+SKU-101,Thermal Paper Roll 80mm,Consumables,120,2.40,PaperMax,2026-11-12
+SKU-102,Barcode Scanner USB,Hardware,18,,TechSource,2026-10-28
+SKU-103,Desk Document Stand,Accessories,35,14.50,,2026-11-03
+SKU-104,LED Ring Light Clip,Lighting,,22.00,BrightCam,2026-09-19
+SKU-105,USB-C Condenser Mic,Audio,9,79.00,AudioPro,
+SKU-106,Portable Flatbed Scanner,Hardware,6,189.00,ScanCorp,2026-11-21
+SKU-107,Label Sticker Pack,Consumables,64,6.75,PaperMax,2026-12-01

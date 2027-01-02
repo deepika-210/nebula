@@ -1,0 +1,8 @@
+Claim_ID,Employee,Trip_City,Expense_Date,Category,Original_Amount,Currency,USD_Equivalent,Receipt_Attached
+TRV-301,Samar V.,Bengaluru,2026-11-04,Flight,11800.00,INR,141.50,Yes
+TRV-302,Samar V.,Bengaluru,2026-11-04,Hotel,14500.00,INR,173.85,Yes
+TRV-303,Priya N.,London,2026-11-10,Rail Pass,92.00,GBP,116.84,Yes
+TRV-304,Priya N.,London,2026-11-11,Meal,46.50,GBP,59.06,Yes
+TRV-305,Deepika S.,Berlin,2026-11-18,Conference,380.00,EUR,410.40,Yes
+TRV-306,Deepika S.,Berlin,2026-11-19,Taxi,38.00,EUR,41.04,No
+TRV-307,Rohan V.,Austin,2026-12-01,Hotel,420.00,USD,420.00,Yes

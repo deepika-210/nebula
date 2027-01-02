@@ -22,7 +22,105 @@ class IngestionError(ValueError):
     """Raised when an input file fails ingestion guardrails."""
 
 
-def validate_and_classify(file_path: str | Path) -> dict:
+def _sniff_audio_container(header: bytes) -> str | None:
+    """Detect real audio container format from leading magic bytes."""
+    if len(header) >= 12 and header[0:4] in (b"RIFF", b"RF64") and header[8:12] == b"WAVE":
+        return "wav"
+    if len(header) >= 4 and header[0:4] == b"fLaC":
+        return "flac"
+    if len(header) >= 4 and header[0:4] == b"OggS":
+        return "ogg"
+    if len(header) >= 12 and header[4:8] == b"ftyp":
+        return "m4a"
+    if len(header) >= 3 and header[0:3] == b"ID3":
+        return "mp3"
+    if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
+        return "mp3"
+    return None
+
+
+def validate_audio_readable(path: Path) -> dict:
+    """Verify an audio file has readable headers/stream using soundfile with PyAV fallback.
+
+    Checks WAV, MP3, M4A, FLAC, and OGG container signatures and flags any
+    extension-vs-content mismatch (e.g. a FLAC renamed to .mp3).
+    """
+    ext_fmt = path.suffix.lstrip(".").lower()
+    with path.open("rb") as f:
+        header = f.read(64)
+    sniffed_fmt = _sniff_audio_container(header)
+    mismatch_warning: str | None = None
+    if sniffed_fmt and ext_fmt and sniffed_fmt != ext_fmt:
+        mismatch_warning = (
+            f"Extension mismatch: file is named '.{ext_fmt}' but header matches '{sniffed_fmt}'."
+        )
+
+    sf_error: Exception | None = None
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(path))
+        if info.frames <= 0 or info.samplerate <= 0:
+            raise IngestionError(f"Empty or unreadable audio stream blocked: {path}")
+        res = {
+            "sample_rate": int(info.samplerate),
+            "channels": int(info.channels),
+            "duration_seconds": round(float(info.duration), 4),
+            "detected_format": sniffed_fmt or ext_fmt,
+            "decoder": "soundfile",
+        }
+        if mismatch_warning:
+            res["format_mismatch"] = mismatch_warning
+        return res
+    except IngestionError:
+        raise
+    except Exception as exc:
+        sf_error = exc
+
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            audio_streams = [s for s in container.streams if s.type == "audio"]
+            if not audio_streams:
+                raise IngestionError(f"No audio stream found in file: {path}")
+            stream = audio_streams[0]
+            sr = int(stream.codec_context.sample_rate or 0)
+            channels = int(stream.codec_context.channels or 0)
+            decoded_any = False
+            for frame in container.decode(stream):
+                if frame.samples > 0:
+                    decoded_any = True
+                    break
+            if not decoded_any:
+                raise IngestionError(f"Empty or undecodable audio file blocked: {path}")
+            duration = (
+                float(stream.duration * stream.time_base)
+                if stream.duration is not None and stream.time_base is not None
+                else float(container.duration / av.time_base)
+                if container.duration is not None
+                else None
+            )
+            res = {
+                "sample_rate": sr if sr > 0 else None,
+                "channels": channels if channels > 0 else None,
+                "duration_seconds": round(duration, 4) if duration is not None else None,
+                "detected_format": sniffed_fmt or ext_fmt,
+                "decoder": "pyav",
+            }
+            if mismatch_warning:
+                res["format_mismatch"] = mismatch_warning
+            return res
+    except IngestionError:
+        raise
+    except Exception as exc:
+        raise IngestionError(
+            f"Invalid or corrupted audio file blocked: {path} "
+            f"(soundfile: {sf_error}; pyav: {exc})"
+        ) from exc
+
+
+def validate_and_classify(file_path: str | Path, verify_audio: bool = False) -> dict:
     path = Path(file_path)
 
     if not path.exists():
@@ -88,6 +186,10 @@ def validate_and_classify(file_path: str | Path) -> dict:
             raise IngestionError(f"Invalid or unreadable PDF file blocked: {path}") from exc
         input_format = "pdf"
 
+    audio_info: dict | None = None
+    if media_type == "audio" and verify_audio:
+        audio_info = validate_audio_readable(path)
+
     result = {
         "path": str(path),
         "filename": path.name,
@@ -97,6 +199,8 @@ def validate_and_classify(file_path: str | Path) -> dict:
         "input_format": input_format,
         "needs_conversion": needs_conversion,
     }
+    if audio_info is not None:
+        result["audio_info"] = audio_info
     if page_count is not None:
         result["page_count"] = page_count
     if pdf_type is not None:
@@ -135,4 +239,4 @@ if __name__ == "__main__":
     if target.is_dir():
         print(json.dumps(scan_raw_directory(target), indent=2))
     else:
-        print(json.dumps(validate_and_classify(target), indent=2))
+        print(json.dumps(validate_and_classify(target, verify_audio=True), indent=2))

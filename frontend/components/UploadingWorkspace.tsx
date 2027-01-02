@@ -11,29 +11,28 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { signIn, useSession } from "next-auth/react";
 import {
   AlertCircle,
-  Archive,
   BarChart3,
   Camera,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
   ClipboardPaste,
   Clock,
   CloudUpload,
+  Database,
   Download,
-  FileAudio,
-  FileSpreadsheet,
+  FileCode2,
   FileText,
   Files,
-  FlaskConical,
   HardDrive,
   Info,
   Loader2,
+  Lock,
   Mic,
   ReceiptText,
   Search,
@@ -46,7 +45,6 @@ import {
 } from "lucide-react";
 import {
   buildOversizedInfo,
-  DEFAULT_OVERSIZED_DEMO,
   EXTRACTION_PROFILE_CONFIGS,
   formatBytesToMB,
   type DriveSampleFile,
@@ -60,9 +58,23 @@ import { RecordDetailModal } from "./RecordDetailModal";
 import { CameraModal } from "./CameraModal";
 import { AudioRecorderModal } from "./AudioRecorderModal";
 import { GoogleDriveModal } from "./GoogleDriveModal";
+import { DatasetPickerModal } from "./DatasetPickerModal";
+import { TemplatesModal } from "./TemplatesModal";
+import {
+  DEFAULT_TEMPLATES_FALLBACK,
+  getRecordTemplateMeta,
+  type TemplatesApiResponse,
+} from "@/lib/defaultTemplates";
+import { GoogleIcon } from "./GoogleIcon";
+import { NebulaLogo } from "./NebulaLogo";
 import { useUploadedFiles } from "./UploadedFilesProvider";
 import { compressImageForUpload } from "@/lib/imageEnhancer";
 import { decodeAudioWaveform } from "@/lib/audioUtils";
+import {
+  enhancePdfPageImage,
+  renderPdfPageToImage,
+} from "@/lib/pdfPageRenderer";
+import { deletePdfBlob, savePdfBlob } from "@/lib/pdfBlobStore";
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -104,12 +116,24 @@ interface ActiveJob {
   statusLabel: string;
 }
 
-const FILTER_TABS: FilterCategory[] = [
+interface BatchStatus {
+  active: boolean;
+  total: number;
+  completed: number;
+  succeeded: number;
+  failed: number;
+  currentFileName: string;
+}
+
+type TableFilterTab = FilterCategory | "Draft Templates";
+
+const FILTER_TABS: TableFilterTab[] = [
   "All",
   "Images",
   "Audio",
   "Documents",
   "Failed",
+  "Draft Templates",
 ];
 
 function getStatusBadgeClass(status: DbRecord["status"]) {
@@ -129,7 +153,7 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
   }
   if (
     mimeType.startsWith("audio/") ||
-    /\.(wav|mp3|m4a|flac|ogg|webm)$/.test(lower)
+    /\.(wav|mp3|m4a|aac|mpeg|flac|ogg|oga|opus|webm)$/.test(lower)
   ) {
     return "Audio";
   }
@@ -139,19 +163,31 @@ function getFileCategory(fileName: string, mimeType = ""): Exclude<FilterCategor
 
 export function UploadingWorkspace() {
   const router = useRouter();
+  const { data: session, status } = useSession();
+  const isAuthenticated = status === "authenticated" && Boolean(session?.user);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const { saveImageFile, removePreview } = useUploadedFiles();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const presetsRef = useRef<HTMLDivElement>(null);
   const idCounterRef = useRef(1);
+  const batchQueueRef = useRef<Array<{ file: File; sourceLabel?: string }>>([]);
+  const isBatchRunningRef = useRef(false);
+  const oversizedSourceFileRef = useRef<File | null>(null);
 
   const [selectedProfile, setSelectedProfile] =
     useState<ExtractionProfileId>("auto");
   const [isDragging, setIsDragging] = useState(false);
-  const [presetsOpen, setPresetsOpen] = useState(false);
   const [notice, setNotice] = useState<ToastItem | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const [jobs, setJobs] = useState<ActiveJob[]>([]);
+  const [batchStatus, setBatchStatus] = useState<BatchStatus>({
+    active: false,
+    total: 0,
+    completed: 0,
+    succeeded: 0,
+    failed: 0,
+    currentFileName: "",
+  });
   const [records, setRecords] = useState<DbRecord[]>([]);
   const [kpis, setKpis] = useState<WorkspaceKpis>({
     totalProcessed: 0,
@@ -161,7 +197,7 @@ export function UploadingWorkspace() {
   const [isLoadingRecords, setIsLoadingRecords] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeFilter, setActiveFilter] = useState<FilterCategory>("All");
+  const [activeFilter, setActiveFilter] = useState<TableFilterTab>("All");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -169,6 +205,59 @@ export function UploadingWorkspace() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
   const [driveOpen, setDriveOpen] = useState(false);
+  const [datasetOpen, setDatasetOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templatesData, setTemplatesData] =
+    useState<TemplatesApiResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/templates", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<TemplatesApiResponse>) : null))
+      .then((body) => {
+        if (active && body && Array.isArray(body.templates)) {
+          setTemplatesData(body);
+        }
+      })
+      .catch(() => {
+        // Fallback snapshot is used quietly if API unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveTemplates = useMemo<TemplatesApiResponse>(() => {
+    if (templatesData && templatesData.templates.length > 0) {
+      return templatesData;
+    }
+    const activeCount = DEFAULT_TEMPLATES_FALLBACK.filter(
+      (t) => t.status === "ACTIVE"
+    ).length;
+    const draftCount = DEFAULT_TEMPLATES_FALLBACK.filter(
+      (t) => t.status === "DRAFT"
+    ).length;
+    return {
+      templates: DEFAULT_TEMPLATES_FALLBACK,
+      source: "templates/store.json (snapshot)",
+      summary: {
+        total: DEFAULT_TEMPLATES_FALLBACK.length,
+        active: activeCount,
+        draft: draftCount,
+        totalReuses: DEFAULT_TEMPLATES_FALLBACK.reduce(
+          (sum, t) => sum + t.reused_count,
+          0
+        ),
+      },
+      ollama: {
+        running: false,
+        url: "http://localhost:11434/api/tags",
+        models: [],
+        message:
+          "Ollama is not running — skipping draft generation; ACTIVE templates continue to work.",
+      },
+    };
+  }, [templatesData]);
 
   const [compressionOpen, setCompressionOpen] = useState(false);
   const [oversizedFile, setOversizedFile] = useState<OversizedFileInfo | null>(
@@ -208,6 +297,7 @@ export function UploadingWorkspace() {
 
   // Load real persisted records and KPIs strictly from GET /api/records
   useEffect(() => {
+    if (!isAuthenticated) return;
     let active = true;
 
     async function fetchInitial() {
@@ -234,29 +324,21 @@ export function UploadingWorkspace() {
     return () => {
       active = false;
     };
-  }, [pushToast]);
-
-  useEffect(() => {
-    function handleOutsideClick(event: MouseEvent) {
-      if (
-        presetsRef.current &&
-        !presetsRef.current.contains(event.target as Node)
-      ) {
-        setPresetsOpen(false);
-      }
-    }
-    if (presetsOpen) {
-      document.addEventListener("mousedown", handleOutsideClick);
-    }
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [presetsOpen]);
+  }, [isAuthenticated, pushToast]);
 
   const persistRecord = useCallback(
     async (payload: Record<string, unknown>): Promise<DbRecord | null> => {
+      const enrichedPayload = {
+        ...payload,
+        userEmail:
+          typeof payload.userEmail === "string"
+            ? payload.userEmail
+            : (session?.user?.email ?? null),
+      };
       const res = await fetch("/api/records", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(enrichedPayload),
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as {
@@ -273,7 +355,7 @@ export function UploadingWorkspace() {
       setCurrentPage(1);
       return data.record;
     },
-    []
+    [session?.user?.email]
   );
 
   const updateJob = useCallback((jobId: string, patch: Partial<ActiveJob>) => {
@@ -330,8 +412,325 @@ export function UploadingWorkspace() {
     [persistRecord, pushToast]
   );
 
+  const analyzeAndPersistPdf = useCallback(
+    async (
+      file: File,
+      options?: {
+        sourceLabel?: string;
+        shouldRedirect?: boolean;
+        compressionInfo?: OversizedFileInfo;
+      }
+    ): Promise<boolean> => {
+      const shouldRedirect = options?.shouldRedirect !== false;
+      const sourceLabel = options?.sourceLabel;
+      const compressionInfo = options?.compressionInfo;
+      const jobId = nextId("job");
+      const sizeLabel = compressionInfo
+        ? `${compressionInfo.compressedSizeMB} MB`
+        : `${Math.max(0.1, formatBytesToMB(file.size))} MB`;
+      const effectiveFileSize = compressionInfo
+        ? Math.round(compressionInfo.compressedSizeMB * 1024 * 1024)
+        : file.size;
+      const compressedNote = compressionInfo
+        ? `Compressed from ${compressionInfo.sizeMB} MB → ${compressionInfo.compressedSizeMB} MB (-${compressionInfo.reductionPercent}%)`
+        : undefined;
+
+      setJobs((prev) => [
+        {
+          id: jobId,
+          name: file.name,
+          sizeLabel,
+          pipelineLabel: "Gemini PDF + Week 2 Verifier",
+          progress: 25,
+          step: 0,
+          statusLabel: compressionInfo
+            ? "Uploading compressed PDF to Gemini..."
+            : "Uploading PDF to Gemini...",
+        },
+        ...prev,
+      ]);
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        // Render page 1 of the actual PDF in parallel so /compare displays it automatically even after reload
+        const pagePreviewPromise = renderPdfPageToImage(file, 1, {
+          maxEdge: 1280,
+          quality: 0.82,
+          mimeType: "image/jpeg",
+        }).catch(() => null);
+
+        updateJob(jobId, {
+          progress: 55,
+          step: 1,
+          statusLabel: "Extracting lines & running Week 2 verification...",
+        });
+
+        const [pdfRes, pagePreview] = await Promise.all([
+          fetch("/api/analyze-pdf", {
+            method: "POST",
+            body: formData,
+          }),
+          pagePreviewPromise,
+        ]);
+
+        const pdfBody = (await pdfRes.json().catch(() => ({}))) as {
+          error?: string;
+          processingTime?: number;
+          model?: string;
+          analysis?: {
+            raw_text: string;
+            raw_lines: Array<{ page: number; line_number: number; text: string }>;
+            structured_fields: Array<{
+              label: string;
+              value: string | null;
+              line_number: number;
+              page: number;
+              confidence: number;
+              source_text?: string;
+              missing_reason?: string | null;
+            }>;
+            line_items: Array<{
+              item: string;
+              qty: number;
+              unit_price?: number | null;
+              amount: number;
+              raw_amount?: string | null;
+              confidence: number;
+              line_number: number;
+              page: number;
+              merged_from_pages?: number[];
+              source_text?: string;
+            }>;
+            page_metadata?: Array<{
+              page: number;
+              type: string;
+              orientation?: "portrait" | "landscape";
+              notes?: string;
+            }>;
+            normalized_summary?: Record<string, unknown>;
+            doc_type?: string | null;
+            file_status?: string;
+            file_error?: string | null;
+            merchant: string | null;
+            date: string | null;
+            billNo: string | null;
+            currency: string | null;
+            subtotal: number | null;
+            tax: number | null;
+            total: number | null;
+            summary: string;
+            accuracy: number;
+            page_count: number;
+            validation_status: "PASSED" | "FAILED";
+            issues: Array<{
+              type: string;
+              field: string;
+              expected: string | null;
+              found: string | null;
+              message: string;
+              page: number;
+              line_number: number;
+              source_text: string;
+              resolution_status?: string;
+            }>;
+          };
+        };
+
+        // Persist structured file-guardrail failures returned by /api/analyze-pdf (e.g. encrypted/corrupted/fake .pdf)
+        if (!pdfBody.analysis) {
+          throw new Error(
+            pdfBody.error || `PDF analysis failed (HTTP ${pdfRes.status}).`
+          );
+        }
+
+        const a = pdfBody.analysis;
+        const isFileGuardrailFailure =
+          !pdfRes.ok || (a.file_status !== undefined && a.file_status !== "ok");
+        const noContent =
+          a.raw_lines.length === 0 &&
+          a.structured_fields.length === 0 &&
+          a.line_items.length === 0;
+
+        updateJob(jobId, {
+          progress: 88,
+          step: 2,
+          statusLabel: isFileGuardrailFailure
+            ? "Logging PDF guardrail error to MongoDB..."
+            : "Saving verified PDF extraction to MongoDB...",
+        });
+
+        const originalImageUrl = pagePreview?.dataUrl ?? null;
+        let enhancedImageUrl: string | null = null;
+        let enhancedBy: "opencv_scan" | "canvas" | null = null;
+
+        const looksScannedOrBlurry =
+          !isFileGuardrailFailure &&
+          (a.raw_lines.length === 0 ||
+            a.issues.some(
+              (i) => i.type === "unreadable_line" || i.type === "low_confidence"
+            ) ||
+            /\b(blur|blurry|scanned|scan|image-only|image-based|low.?dpi|tilted|skewed|shadow)\b/i.test(
+              `${file.name} ${a.doc_type ?? ""} ${a.summary ?? ""}`
+            ));
+
+        if (originalImageUrl && looksScannedOrBlurry) {
+          try {
+            const enhanced = await enhancePdfPageImage(originalImageUrl);
+            enhancedImageUrl = enhanced.enhancedDataUrl;
+            enhancedBy = enhanced.method;
+          } catch {
+            // Non-blocking: /compare can still restore client-side from originalImageUrl
+          }
+        }
+
+        const compressionMetadata = compressionInfo
+          ? {
+              original_file: compressionInfo.name,
+              original_size_mb: compressionInfo.sizeMB,
+              compressed_size_mb: compressionInfo.compressedSizeMB,
+              reduction_percent: compressionInfo.reductionPercent,
+            }
+          : {};
+
+        const saved = await persistRecord({
+          fileName: file.name,
+          mimeType: file.type || "application/pdf",
+          fileSize: effectiveFileSize,
+          sizeLabel,
+          category: isFileGuardrailFailure ? "Failed" : "Documents",
+          contentType: "Document / PDF",
+          pipelineType: isFileGuardrailFailure
+            ? "PDF File Guardrail"
+            : "Gemini PDF + Week 2 Verifier",
+          detectedType:
+            a.line_items.length > 0 || a.total !== null
+              ? "invoice"
+              : "document",
+          isDocumentOrReceipt: !noContent && !isFileGuardrailFailure,
+          merchant: a.merchant,
+          date: a.date,
+          billNo: a.billNo,
+          currency: a.currency,
+          lineItems: a.line_items.map((it) => ({
+            item: it.item,
+            qty: it.qty,
+            price: it.amount,
+            confidence: it.confidence,
+          })),
+          subtotal: a.subtotal,
+          tax: a.tax,
+          total: a.total,
+          detectedIssues: a.issues.map(
+            (i) => `P${i.page}:L${i.line_number} [${i.type}] ${i.message}`
+          ),
+          summary: a.summary,
+          compressedNote,
+          qualityNotes: isFileGuardrailFailure
+            ? `File validation failed: ${a.file_status ?? "error"}.`
+            : `Week 2 Validation: ${a.validation_status} (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"} found).`,
+          accuracy: isFileGuardrailFailure ? 0 : a.accuracy,
+          processingTime: pdfBody.processingTime ?? 0,
+          status: isFileGuardrailFailure || noContent ? "Failed" : "Completed",
+          originalImageUrl,
+          enhancedImageUrl,
+          enhancedBy,
+          availability: isFileGuardrailFailure
+            ? `FAILED (${a.file_status ?? "file_error"})`
+            : a.validation_status === "PASSED"
+              ? `PASSED (${a.accuracy}% conf)`
+              : `FAILED (${a.issues.length} issue${a.issues.length === 1 ? "" : "s"})`,
+          extractedJson: {
+            source: sourceLabel ?? "Local Upload",
+            model: pdfBody.model ?? "gemini-3.5-flash-lite",
+            status: isFileGuardrailFailure
+              ? "error"
+              : noContent
+                ? "unreadable"
+                : "verified",
+            errorMessage: isFileGuardrailFailure
+              ? (a.file_error ?? pdfBody.error ?? a.summary)
+              : undefined,
+            file_status: a.file_status ?? "ok",
+            file_error: a.file_error ?? null,
+            doc_type: a.doc_type ?? null,
+            page_count: a.page_count,
+            page_metadata: a.page_metadata ?? [],
+            normalized_summary: a.normalized_summary ?? undefined,
+            ...compressionMetadata,
+            raw_text: a.raw_text,
+            raw_lines: a.raw_lines,
+            structured_fields: a.structured_fields,
+            line_items: a.line_items,
+            validation_status: a.validation_status,
+            issues: a.issues,
+            merchant: a.merchant,
+            date: a.date,
+            billNo: a.billNo,
+            currency: a.currency,
+            subtotal: a.subtotal,
+            tax: a.tax,
+            total: a.total,
+            summary: a.summary,
+            accuracy: a.accuracy,
+          },
+        });
+
+        removeJob(jobId);
+        if (saved) {
+          // Persist the exact original PDF bytes to MongoDB (/api/records/[id]/file) and IndexedDB fallback
+          if (!isFileGuardrailFailure) {
+            const pdfForm = new FormData();
+            pdfForm.append("file", file);
+            await Promise.allSettled([
+              fetch(`/api/records/${encodeURIComponent(saved.id)}/file`, {
+                method: "PUT",
+                body: pdfForm,
+              }),
+              savePdfBlob(saved.id, file),
+            ]);
+          }
+          if (isFileGuardrailFailure) {
+            pushToast(
+              "error",
+              `"${saved.fileName}" failed validation: ${a.file_error ?? a.summary}`
+            );
+          } else {
+            pushToast(
+              "success",
+              shouldRedirect
+                ? `Verified "${saved.fileName}" (${a.validation_status}) — opening comparison view.`
+                : `Verified "${saved.fileName}" (${a.validation_status}).`
+            );
+          }
+          if (shouldRedirect) {
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+          return !isFileGuardrailFailure;
+        }
+        return false;
+      } catch (err) {
+        removeJob(jobId);
+        pushToast(
+          "error",
+          err instanceof Error
+            ? err.message
+            : "PDF analysis failed. Please try again."
+        );
+        return false;
+      }
+    },
+    [nextId, persistRecord, pushToast, removeJob, router, updateJob]
+  );
+
   const handleSelectedFile = useCallback(
-    async (file: File, sourceLabel?: string) => {
+    async (
+      file: File,
+      sourceLabel?: string,
+      options?: { autoRedirect?: boolean }
+    ): Promise<boolean> => {
+      const shouldRedirect = options?.autoRedirect !== false;
       const lower = file.name.toLowerCase();
       const isBlocked =
         BLOCKED_EXTENSIONS.some((ext) => lower.endsWith(ext)) ||
@@ -343,13 +742,21 @@ export function UploadingWorkspace() {
           file.size,
           "Unsupported/executable MIME type blocked"
         );
-        return;
+        return false;
       }
 
       if (file.size > MAX_FILE_BYTES) {
-        setOversizedFile(buildOversizedInfo(file));
-        setCompressionOpen(true);
-        return;
+        if (shouldRedirect) {
+          oversizedSourceFileRef.current = file;
+          setOversizedFile(buildOversizedInfo(file));
+          setCompressionOpen(true);
+        } else {
+          pushToast(
+            "error",
+            `Skipped "${file.name}" (${formatBytesToMB(file.size)} MB) — exceeds 25 MB batch limit.`
+          );
+        }
+        return false;
       }
 
       const category = getFileCategory(file.name, file.type);
@@ -483,10 +890,16 @@ export function UploadingWorkspace() {
           if (saved) {
             pushToast(
               "success",
-              `Analyzed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+              shouldRedirect
+                ? `Analyzed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+                : `Analyzed "${saved.fileName}" in ${saved.processingTime}s.`
             );
-            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            if (shouldRedirect) {
+              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            }
+            return true;
           }
+          return false;
         } catch (err) {
           removeJob(jobId);
           pushToast(
@@ -495,8 +908,8 @@ export function UploadingWorkspace() {
               ? err.message
               : "Image analysis failed. Please try again."
           );
+          return false;
         }
-        return;
       }
 
       // REAL AUDIO FLOW: Decode real waveform -> POST /api/analyze-audio -> DB -> /compare?id=<id>
@@ -537,20 +950,21 @@ export function UploadingWorkspace() {
             statusLabel: "Transcribing speech & extracting entities...",
           });
 
+          const audioForm = new FormData();
+          audioForm.append("file", file);
+
           const analyzeRes = await fetch("/api/analyze-audio", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              audioDataUrl,
-              mimeType: file.type || "audio/wav",
-              fileName: file.name,
-            }),
+            body: audioForm,
           });
 
           const analyzeBody = (await analyzeRes.json().catch(() => ({}))) as {
             error?: string;
             processingTime?: number;
             model?: string;
+            detectedFormat?: string | null;
+            mimeTypeUsed?: string | null;
+            formatDiscrepancies?: string[];
             analysis?: {
               transcript: string;
               segments: DbRecord["segments"];
@@ -571,6 +985,18 @@ export function UploadingWorkspace() {
           }
 
           const a = analyzeBody.analysis;
+          const resolvedMime =
+            analyzeBody.mimeTypeUsed || file.type || "application/octet-stream";
+          const audioIssues = [...(a.detectedIssues ?? [])];
+          // MongoDB inline data URL cap (~10 MB base64 ≈ ~7.5 MB raw audio)
+          const inlinePlaybackNote =
+            audioDataUrl.length > 10 * 1024 * 1024
+              ? "Audio exceeds 7.5 MB inline playback limit — transcript saved, inline waveform replay unavailable."
+              : null;
+          if (inlinePlaybackNote && !audioIssues.includes(inlinePlaybackNote)) {
+            audioIssues.push(inlinePlaybackNote);
+          }
+
           updateJob(jobId, {
             progress: 86,
             step: 2,
@@ -579,16 +1005,16 @@ export function UploadingWorkspace() {
 
           const saved = await persistRecord({
             fileName: file.name,
-            mimeType: file.type || "audio/wav",
+            mimeType: resolvedMime,
             fileSize: file.size,
             sizeLabel,
             category: "Audio",
-            contentType: `Audio / ${ext}`,
+            contentType: `Audio / ${(analyzeBody.detectedFormat || ext).toUpperCase()}`,
             pipelineType: "Gemini 3.5 Flash-Lite Audio",
             detectedType: "audio",
             isDocumentOrReceipt: false,
             summary: a.summary,
-            detectedIssues: a.detectedIssues,
+            detectedIssues: audioIssues,
             accuracy: a.accuracy,
             processingTime: analyzeBody.processingTime ?? 1.8,
             status: "Completed",
@@ -604,6 +1030,8 @@ export function UploadingWorkspace() {
             extractedJson: {
               source: sourceLabel ?? "Local Upload",
               model: analyzeBody.model ?? "gemini-3.5-flash-lite",
+              detectedFormat: analyzeBody.detectedFormat ?? null,
+              formatDiscrepancies: analyzeBody.formatDiscrepancies ?? [],
               durationSeconds,
               ...a,
             },
@@ -613,10 +1041,16 @@ export function UploadingWorkspace() {
           if (saved) {
             pushToast(
               "success",
-              `Transcribed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+              shouldRedirect
+                ? `Transcribed "${saved.fileName}" in ${saved.processingTime}s — opening comparison view.`
+                : `Transcribed "${saved.fileName}" in ${saved.processingTime}s.`
             );
-            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            if (shouldRedirect) {
+              router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+            }
+            return true;
           }
+          return false;
         } catch (err) {
           removeJob(jobId);
           pushToast(
@@ -625,11 +1059,22 @@ export function UploadingWorkspace() {
               ? err.message
               : "Audio transcription failed. Please try again."
           );
+          return false;
         }
-        return;
       }
 
-      // Non-image, non-audio files (PDF / CSV): persist metadata & open /compare?id=...
+      // PDF files: auto-analyze via Gemini PDF API + Week 2 Verifier & save immediately to MongoDB
+      const isPdf =
+        lower.endsWith(".pdf") || file.type === "application/pdf";
+
+      if (isPdf) {
+        return analyzeAndPersistPdf(file, {
+          sourceLabel,
+          shouldRedirect,
+        });
+      }
+
+      // CSV / other non-image, non-audio, non-PDF files: persist metadata (plus real parsed rows for CSV) & open /compare?id=...
       const isCsv = lower.endsWith(".csv") || lower.endsWith(".tsv");
       const ext = file.name.split(".").pop()?.toUpperCase() || "FILE";
       const detectedType = isCsv ? "csv" : "document";
@@ -645,15 +1090,67 @@ export function UploadingWorkspace() {
           pipelineLabel: pipelineType,
           progress: 45,
           step: 1,
-          statusLabel: "Saving file metadata to database...",
+          statusLabel: isCsv
+            ? "Parsing CSV rows & headers..."
+            : "Saving file metadata to database...",
         },
         ...prev,
       ]);
 
       try {
+        let csvDetails: Record<string, unknown> = {};
+        let csvSummary = `${file.name} (${sizeLabel}) queued from ${sourceLabel ?? "Local Upload"} via ${pipelineType}. Connect the Python backend to run full ${category.toLowerCase()} processing.`;
+        let csvAvailability = "Metadata Saved";
+        let csvIssues = ["Python audio/PDF pipeline pending"];
+
+        if (isCsv) {
+          const text = await file.text();
+          const lines = text
+            .split(/\r?\n/)
+            .map((l) => l.trimEnd())
+            .filter((l) => l.trim().length > 0);
+          const delimiter = lower.endsWith(".tsv") ? "\t" : ",";
+          const splitRow = (line: string) =>
+            line.split(delimiter).map((cell) => cell.trim());
+          const headers = lines.length > 0 ? splitRow(lines[0]) : [];
+          const dataRows = lines.slice(1).map((line) => {
+            const cells = splitRow(line);
+            const obj: Record<string, string> = {};
+            headers.forEach((h, i) => {
+              obj[h || `col_${i + 1}`] = cells[i] ?? "";
+            });
+            return obj;
+          });
+          const missingCells = dataRows.reduce(
+            (acc, row) =>
+              acc +
+              Object.values(row).filter((v) => v.trim() === "").length,
+            0
+          );
+          csvDetails = {
+            raw_text: lines.join("\n"),
+            raw_lines: lines.map((line, i) => ({
+              line_number: i + 1,
+              page: 1,
+              text: line,
+            })),
+            headers,
+            row_count: dataRows.length,
+            column_count: headers.length,
+            missing_cells: missingCells,
+            rows: dataRows,
+          };
+          csvSummary = `Parsed ${dataRows.length} rows × ${headers.length} columns from ${file.name}${missingCells > 0 ? ` (${missingCells} blank cell${missingCells === 1 ? "" : "s"} detected)` : ""}.`;
+          csvAvailability = `${dataRows.length} rows parsed`;
+          csvIssues =
+            missingCells > 0
+              ? [`${missingCells} blank/missing cell${missingCells === 1 ? "" : "s"} detected`]
+              : [];
+        }
+
         const saved = await persistRecord({
           fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
+          mimeType: file.type || (isCsv ? "text/csv" : "application/octet-stream"),
           fileSize: file.size,
           sizeLabel,
           category,
@@ -661,37 +1158,46 @@ export function UploadingWorkspace() {
           pipelineType,
           detectedType,
           isDocumentOrReceipt: true,
-          summary: `${file.name} (${sizeLabel}) queued from ${sourceLabel ?? "Local Upload"} via ${pipelineType}. Connect the Python backend to run full ${category.toLowerCase()} processing.`,
-          qualityNotes: "Metadata stored persistently in frontend/data/records.json.",
-          detectedIssues: ["Python audio/PDF pipeline pending"],
-          accuracy: null,
+          summary: csvSummary,
+          qualityNotes: isCsv
+            ? "CSV parsed client-side and stored persistently in MongoDB."
+            : "Metadata stored persistently in MongoDB.",
+          detectedIssues: csvIssues,
+          accuracy: isCsv ? 100 : null,
           processingTime: 0.4,
           status: "Completed",
-          availability: "Metadata Saved",
+          availability: csvAvailability,
           extractedJson: {
             file: file.name,
             source: sourceLabel ?? "Local Upload",
             pipeline: pipelineType,
             size: sizeLabel,
-            mime_type: file.type || `application/${ext.toLowerCase()}`,
-            status: "SAVED_PENDING_PYTHON_API",
+            mime_type: file.type || (isCsv ? "text/csv" : `application/${ext.toLowerCase()}`),
+            status: isCsv ? "CSV_PARSED" : "SAVED_PENDING_PYTHON_API",
+            ...csvDetails,
           },
         });
 
         removeJob(jobId);
         if (saved) {
           pushToast("success", `Saved "${saved.fileName}" to database.`);
-          router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          if (shouldRedirect) {
+            router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
+          }
+          return true;
         }
+        return false;
       } catch (err) {
         removeJob(jobId);
         pushToast(
           "error",
           err instanceof Error ? err.message : "Could not save file record."
         );
+        return false;
       }
     },
     [
+      analyzeAndPersistPdf,
       nextId,
       persistRecord,
       pushToast,
@@ -703,8 +1209,102 @@ export function UploadingWorkspace() {
     ]
   );
 
+  // Process multiple selected/dropped files sequentially to avoid overwhelming API/browser
+  const enqueueFiles = useCallback(
+    async (files: File[], sourceLabel?: string) => {
+      if (files.length === 0) return;
+
+      // Single-file upload when idle keeps identical auto-redirect behavior
+      if (!isBatchRunningRef.current && files.length === 1) {
+        await handleSelectedFile(files[0], sourceLabel, {
+          autoRedirect: true,
+        });
+        return;
+      }
+
+      const incoming = files.map((file) => ({ file, sourceLabel }));
+      batchQueueRef.current.push(...incoming);
+
+      if (isBatchRunningRef.current) {
+        setBatchStatus((prev) => ({
+          ...prev,
+          total: prev.total + incoming.length,
+        }));
+        pushToast(
+          "info",
+          `Queued ${incoming.length} more file${incoming.length === 1 ? "" : "s"} for sequential processing.`
+        );
+        return;
+      }
+
+      isBatchRunningRef.current = true;
+      let total = batchQueueRef.current.length;
+      let completed = 0;
+      let succeeded = 0;
+      let failed = 0;
+
+      setBatchStatus({
+        active: true,
+        total,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentFileName: batchQueueRef.current[0]?.file.name ?? "",
+      });
+
+      while (batchQueueRef.current.length > 0) {
+        const nextItem = batchQueueRef.current.shift()!;
+        total = completed + 1 + batchQueueRef.current.length;
+
+        setBatchStatus({
+          active: true,
+          total,
+          completed,
+          succeeded,
+          failed,
+          currentFileName: nextItem.file.name,
+        });
+
+        const ok = await handleSelectedFile(nextItem.file, nextItem.sourceLabel, {
+          autoRedirect: false,
+        });
+
+        completed += 1;
+        if (ok) succeeded += 1;
+        else failed += 1;
+        total = completed + batchQueueRef.current.length;
+
+        setBatchStatus({
+          active: batchQueueRef.current.length > 0,
+          total,
+          completed,
+          succeeded,
+          failed,
+          currentFileName: batchQueueRef.current[0]?.file.name ?? "",
+        });
+      }
+
+      isBatchRunningRef.current = false;
+      setBatchStatus({
+        active: false,
+        total: 0,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        currentFileName: "",
+      });
+
+      pushToast(
+        failed > 0 ? "info" : "success",
+        `Batch complete: ${completed} processed (${succeeded} succeeded${failed > 0 ? `, ${failed} failed` : ""}).`
+      );
+    },
+    [handleSelectedFile, pushToast]
+  );
+
   // Global window paste listener (Ctrl+V anywhere outside text inputs)
   useEffect(() => {
+    if (!isAuthenticated) return;
     const handleGlobalPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -753,7 +1353,7 @@ export function UploadingWorkspace() {
 
     window.addEventListener("paste", handleGlobalPaste);
     return () => window.removeEventListener("paste", handleGlobalPaste);
-  }, [handleSelectedFile]);
+  }, [handleSelectedFile, isAuthenticated]);
 
   const handleClipboardButtonClick = async () => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
@@ -828,7 +1428,7 @@ export function UploadingWorkspace() {
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     if (files.length > 0) {
-      void handleSelectedFile(files[0]);
+      void enqueueFiles(files);
     }
     event.target.value = "";
   };
@@ -838,7 +1438,7 @@ export function UploadingWorkspace() {
     setIsDragging(false);
     const files = Array.from(event.dataTransfer.files ?? []);
     if (files.length > 0) {
-      void handleSelectedFile(files[0]);
+      void enqueueFiles(files);
     }
   };
 
@@ -878,88 +1478,30 @@ export function UploadingWorkspace() {
     }
   };
 
-  const handleSamplePreset = async (
-    kind: "audio" | "pdf" | "csv" | "blocked"
-  ) => {
-    if (kind === "blocked") {
-      await recordBlockedFile(
-        "untrusted_installer.exe",
-        3.2 * 1024 * 1024,
-        "Unsupported/executable MIME type blocked"
-      );
+  const handleUploadCompressed = async (info: OversizedFileInfo) => {
+    setCompressionOpen(false);
+    const sourceFile = oversizedSourceFileRef.current;
+    oversizedSourceFileRef.current = null;
+
+    const isPdf =
+      sourceFile !== null &&
+      (info.compressedName.toLowerCase().endsWith(".pdf") ||
+        sourceFile.type === "application/pdf");
+
+    // Auto-analyze real compressed PDFs via /api/analyze-pdf while preserving compression metadata
+    if (isPdf && sourceFile) {
+      const compressedPdfFile = new File([sourceFile], info.compressedName, {
+        type: "application/pdf",
+      });
+      await analyzeAndPersistPdf(compressedPdfFile, {
+        sourceLabel: "Compressed Upload (>25MB)",
+        shouldRedirect: true,
+        compressionInfo: info,
+      });
       return;
     }
 
-    const sampleMeta =
-      kind === "audio"
-        ? {
-            fileName: "sample_interview_clip.wav",
-            mimeType: "audio/wav",
-            sizeLabel: "8.3 MB",
-            category: "Audio" as const,
-            contentType: "Audio / WAV",
-            pipelineType: "Librosa + Faster-Whisper",
-            detectedType: "audio" as const,
-            isDocumentOrReceipt: false,
-            summary:
-              "Sample audio clip queued to preview the Audio comparison workspace.",
-            availability: "Sample Audio",
-          }
-        : kind === "pdf"
-          ? {
-              fileName: "sample_invoice_batch.pdf",
-              mimeType: "application/pdf",
-              sizeLabel: "5.6 MB",
-              category: "Documents" as const,
-              contentType: "Document / PDF",
-              pipelineType: "Document Parser + OCR",
-              detectedType: "invoice" as const,
-              isDocumentOrReceipt: true,
-              summary:
-                "Sample multi-page invoice PDF saved to preview the Document comparison view.",
-              availability: "Sample PDF",
-            }
-          : {
-              fileName: "sample_expenses.csv",
-              mimeType: "text/csv",
-              sizeLabel: "0.4 MB",
-              category: "Documents" as const,
-              contentType: "Table / CSV",
-              pipelineType: "Schema Validator & Table Parser",
-              detectedType: "csv" as const,
-              isDocumentOrReceipt: true,
-              summary:
-                "Sample CSV table saved to the persistent workspace database.",
-              availability: "Sample CSV",
-            };
-
-    try {
-      const saved = await persistRecord({
-        ...sampleMeta,
-        fileSize: 0,
-        accuracy: null,
-        processingTime: 0.6,
-        status: "Completed",
-        extractedJson: {
-          sample: true,
-          file: sampleMeta.fileName,
-          note: "Sample non-image record; drop a real image for live Gemini Vision analysis.",
-        },
-      });
-      if (saved) {
-        pushToast("success", `Saved sample "${saved.fileName}".`);
-        router.push(`/compare?id=${encodeURIComponent(saved.id)}`);
-      }
-    } catch (err) {
-      pushToast(
-        "error",
-        err instanceof Error ? err.message : "Failed to save sample."
-      );
-    }
-  };
-
-  const handleUploadCompressed = async (info: OversizedFileInfo) => {
-    setCompressionOpen(false);
+    // Demo preset fallback (no real PDF bytes attached) — never fabricate extracted content
     try {
       const saved = await persistRecord({
         fileName: info.compressedName,
@@ -971,8 +1513,8 @@ export function UploadingWorkspace() {
         pipelineType: "Document Parser + OCR",
         detectedType: "document",
         isDocumentOrReceipt: false,
-        summary: `Compressed metadata recorded (${info.sizeMB} MB → ${info.compressedSizeMB} MB, -${info.reductionPercent}%). No document text extraction was performed.`,
-        compressedNote: `Compressed from ${info.sizeMB} MB`,
+        summary: `Compressed metadata recorded (${info.sizeMB} MB → ${info.compressedSizeMB} MB, -${info.reductionPercent}%). No PDF file bytes were attached for extraction.`,
+        compressedNote: `Compressed from ${info.sizeMB} MB → ${info.compressedSizeMB} MB (-${info.reductionPercent}%)`,
         accuracy: null,
         processingTime: 0,
         status: "Completed",
@@ -988,7 +1530,7 @@ export function UploadingWorkspace() {
           confidence: 0,
           rawText: "",
           errorMessage:
-            "No readable text was extracted because this entry only recorded oversize compression metadata.",
+            "No PDF file bytes were attached (demo >25MB preview). Upload an actual PDF to run live /api/analyze-pdf extraction.",
         },
       });
       if (saved) {
@@ -1014,6 +1556,7 @@ export function UploadingWorkspace() {
       if (!res.ok) throw new Error("Failed to delete record.");
       const data = (await res.json()) as { kpis?: WorkspaceKpis };
       removePreview(record.fileName);
+      void deletePdfBlob(record.id);
       setRecords((prev) => prev.filter((item) => item.id !== record.id));
       setSelectedIds((prev) => prev.filter((id) => id !== record.id));
       if (data.kpis) setKpis(data.kpis);
@@ -1029,7 +1572,11 @@ export function UploadingWorkspace() {
   const filteredRecords = useMemo(() => {
     return records.filter((rec) => {
       const matchesFilter =
-        activeFilter === "All" || rec.category === activeFilter;
+        activeFilter === "All"
+          ? true
+          : activeFilter === "Draft Templates"
+            ? getRecordTemplateMeta(rec).status === "DRAFT"
+            : rec.category === activeFilter;
       const matchesSearch = rec.fileName
         .toLowerCase()
         .includes(searchQuery.trim().toLowerCase());
@@ -1092,11 +1639,81 @@ export function UploadingWorkspace() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "scanandspeak_records_export.csv";
+    link.download = "nexora_records_export.csv";
     link.click();
     URL.revokeObjectURL(url);
     pushToast("success", `Exported ${filteredRecords.length} rows to CSV.`);
   };
+
+  const handleGateGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    try {
+      await signIn("google", { callbackUrl: "/uploading" });
+    } catch {
+      setIsSigningIn(false);
+    }
+  };
+
+  if (status === "loading") {
+    return (
+      <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center gap-3 px-4 py-24 text-sm text-slate-600 dark:text-slate-300">
+        <Loader2 className="h-7 w-7 animate-spin text-blue-600 dark:text-blue-400" />
+        <span>Checking your session...</span>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center px-4 py-16 sm:py-20">
+        <div className="nebula-auth-card w-full rounded-2xl border border-slate-200/90 px-7 py-9 text-center sm:px-10 sm:py-10 dark:border-slate-700/80">
+          <div className="flex flex-col items-center">
+            <NebulaLogo variant="navbar" className="px-3.5 py-2" />
+            <div className="mt-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-400">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Sign in required to upload
+            </h1>
+            <p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-600 sm:text-[13.5px] dark:text-slate-300">
+              Please sign in with your Google account to access the NEXORA
+              uploading workspace, run AI extraction, and save records to
+              MongoDB Atlas.
+            </p>
+          </div>
+
+          <div className="mt-7">
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={() => void handleGateGoogleSignIn()}
+              className="flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-slate-300/90 bg-white px-5 py-3.5 text-sm font-semibold text-slate-900 shadow-xs transition-all hover:border-blue-400 hover:bg-slate-50 hover:shadow-md disabled:cursor-wait disabled:opacity-80 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:hover:border-blue-400/70 dark:hover:bg-slate-700/80"
+            >
+              {isSigningIn ? (
+                <Loader2 className="h-5 w-5 animate-spin text-blue-600 dark:text-blue-400" />
+              ) : (
+                <GoogleIcon className="h-5 w-5 shrink-0" />
+              )}
+              <span>
+                {isSigningIn
+                  ? "Opening Google Sign-In..."
+                  : "Sign in with Google"}
+              </span>
+            </button>
+          </div>
+
+          <div className="mt-5">
+            <Link
+              href="/"
+              className="text-xs font-medium text-slate-500 transition-colors hover:text-blue-600 hover:underline dark:text-slate-400 dark:hover:text-blue-400"
+            >
+              &larr; Back to Overview
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
@@ -1188,7 +1805,7 @@ export function UploadingWorkspace() {
       {/* KPI Strip — strictly computed from persistent database */}
       <section
         aria-label="Workspace Key Metrics"
-        className="focus-group grid grid-cols-1 gap-4 sm:grid-cols-3"
+        className="focus-blur-group grid grid-cols-1 gap-4 sm:grid-cols-3"
       >
         <div className="nebula-card-grid flex items-center gap-4 rounded-2xl border border-slate-200/90 px-5 py-4 dark:border-slate-700/80">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-400">
@@ -1245,25 +1862,37 @@ export function UploadingWorkspace() {
             <span className="mr-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
               Extraction Profile:
             </span>
-            <div className="focus-group-subtle flex flex-wrap items-center gap-2">
-              {EXTRACTION_PROFILE_CONFIGS.map((profile) => {
+            <div className="focus-blur-group flex flex-wrap items-center gap-2">
+              {EXTRACTION_PROFILE_CONFIGS.map((profile, idx) => {
                 const Icon = PROFILE_ICONS[profile.id];
                 const isSelected = selectedProfile === profile.id;
+                const alignRight = idx >= EXTRACTION_PROFILE_CONFIGS.length - 1;
                 return (
-                  <button
-                    key={profile.id}
-                    type="button"
-                    onClick={() => setSelectedProfile(profile.id)}
-                    title={profile.routeSummary}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                      isSelected
-                        ? "border-blue-300 bg-blue-50 text-blue-700 shadow-xs dark:border-blue-500/50 dark:bg-blue-500/15 dark:text-blue-300"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {profile.label}
-                  </button>
+                  <div key={profile.id} className="group relative">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfile(profile.id)}
+                      aria-pressed={isSelected}
+                      aria-describedby={`profile-tooltip-${profile.id}`}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-blue-400/70 focus-visible:outline-none ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-100 text-blue-900 shadow-xs dark:border-blue-400 dark:bg-blue-600/30 dark:text-white"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-slate-950 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:border-cyan-400/50 dark:hover:bg-slate-700/80 dark:hover:text-white"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      {profile.label}
+                    </button>
+                    <div
+                      id={`profile-tooltip-${profile.id}`}
+                      role="tooltip"
+                      className={`pointer-events-none invisible absolute bottom-full z-50 mb-2 w-max max-w-[260px] rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-[11px] leading-snug font-normal text-slate-100 opacity-0 shadow-xl transition-opacity duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 ${
+                        alignRight ? "right-0" : "left-0"
+                      }`}
+                    >
+                      {profile.routeSummary}
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -1277,10 +1906,11 @@ export function UploadingWorkspace() {
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             accept={activeProfileConfig.accept}
             onChange={handleFileInputChange}
             className="hidden"
-            aria-label="Choose a file to upload"
+            aria-label="Choose one or more files to upload"
           />
 
           <div
@@ -1362,131 +1992,60 @@ export function UploadingWorkspace() {
             </p>
           </div>
 
-          {/* Toggleable Sample Files Popover */}
-          <div className="mt-4 flex justify-center">
-            <div className="relative" ref={presetsRef}>
-              <button
-                type="button"
-                onClick={() => setPresetsOpen((prev) => !prev)}
-                aria-expanded={presetsOpen}
-                aria-haspopup="menu"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500/50"
-              >
-                <FlaskConical className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                Try sample files
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
-                    presetsOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
+          {/* Browse Test Dataset & Dynamic Templates Buttons */}
+          <div className="focus-blur-group mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setDatasetOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 shadow-xs transition-colors hover:border-blue-400 hover:bg-blue-100 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 dark:hover:border-cyan-400 dark:hover:bg-cyan-500/25 dark:hover:text-white"
+            >
+              <Database className="h-3.5 w-3.5" />
+              Browse Test Dataset (40 Samples)
+            </button>
 
-              {presetsOpen && (
-                <div
-                  role="menu"
-                  className="absolute left-1/2 z-30 mt-2 w-[min(92vw,340px)] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase dark:text-slate-500">
-                    Test Guardrails &amp; Workflows
-                  </p>
-                  <div className="focus-group-subtle flex flex-col gap-1.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("audio");
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-left text-xs font-medium text-purple-700 hover:bg-purple-100 dark:border-purple-500/30 dark:bg-purple-500/10 dark:text-purple-300"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileAudio className="h-3.5 w-3.5 shrink-0" />
-                        Sample Audio (.wav)
-                      </span>
-                      <span className="text-[10.5px] opacity-70">8.3 MB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("pdf");
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileText className="h-3.5 w-3.5 shrink-0" />
-                        Multi-Page Invoice (.pdf)
-                      </span>
-                      <span className="text-[10.5px] opacity-70">5.6 MB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("csv");
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                    >
-                      <span className="flex items-center gap-2">
-                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-                        Financial Table (.csv)
-                      </span>
-                      <span className="text-[10.5px] opacity-70">0.4 MB</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setPresetsOpen(false);
-                        void handleSamplePreset("blocked");
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                        Blocked Test (.exe)
-                      </span>
-                      <span className="text-[10.5px] opacity-70">Guardrail</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOversizedFile(DEFAULT_OVERSIZED_DEMO);
-                        setCompressionOpen(true);
-                        setPresetsOpen(false);
-                      }}
-                      className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Archive className="h-3.5 w-3.5 shrink-0" />
-                        Test &gt;25MB File (.pdf)
-                      </span>
-                      <span className="text-[10.5px] opacity-70">38.4 MB</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-xs transition-colors hover:border-emerald-400 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:border-emerald-400 dark:hover:bg-emerald-500/25 dark:hover:text-white"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              Templates ({effectiveTemplates.summary.active} Active,{" "}
+              {effectiveTemplates.summary.draft} Draft)
+            </button>
           </div>
         </div>
       </section>
 
       {/* Active Batch Processing Queue — hidden when idle */}
-      {jobs.length > 0 && (
+      {(jobs.length > 0 || batchStatus.active) && (
         <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
             <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-800 sm:text-sm dark:text-slate-100">
               <Zap className="h-4 w-4 text-amber-500" />
-              Active Processing ({jobs.length})
+              {batchStatus.active
+                ? `Processing ${Math.min(batchStatus.completed + 1, batchStatus.total)} of ${batchStatus.total}: ${batchStatus.currentFileName}...`
+                : `Active Processing (${jobs.length})`}
             </h2>
+            {batchStatus.active && (
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                {batchStatus.completed} / {batchStatus.total} done
+                {batchStatus.failed > 0 ? ` · ${batchStatus.failed} failed` : ""}
+              </span>
+            )}
           </div>
+
+          {batchStatus.active && batchStatus.total > 1 && (
+            <div className="border-b border-slate-200/70 bg-blue-50/40 px-5 py-2.5 dark:border-slate-800 dark:bg-blue-950/20">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{
+                    width: `${Math.round((batchStatus.completed / batchStatus.total) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
             {jobs.map((job) => (
@@ -1580,10 +2139,16 @@ export function UploadingWorkspace() {
 
       {/* Stored Database Datasets & Processed Files Table */}
       <section className="nebula-card-grid overflow-hidden rounded-2xl border border-slate-200/90 dark:border-slate-700/80">
-        <div className="border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/60">
           <h2 className="text-xs font-bold tracking-wider text-slate-700 uppercase dark:text-slate-200">
             Stored Database Datasets &amp; Processed Files
           </h2>
+          <Link
+            href="/templates"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400/60 dark:hover:text-cyan-300"
+          >
+            Dynamic Templates &rarr;
+          </Link>
         </div>
 
         {/* Filter & Export Toolbar */}
@@ -1603,13 +2168,15 @@ export function UploadingWorkspace() {
               />
             </div>
 
-            <div className="focus-group-subtle flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+            <div className="focus-blur-group flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
               {FILTER_TABS.map((tab) => {
                 const isActive = activeFilter === tab;
                 const count =
                   tab === "All"
                     ? records.length
-                    : records.filter((r) => r.category === tab).length;
+                    : tab === "Draft Templates"
+                      ? effectiveTemplates.summary.draft
+                      : records.filter((r) => r.category === tab).length;
                 return (
                   <button
                     key={tab}
@@ -1666,6 +2233,7 @@ export function UploadingWorkspace() {
                 <th className="px-3 py-3">Name</th>
                 <th className="px-3 py-3">Content Type</th>
                 <th className="px-3 py-3">Detected</th>
+                <th className="px-3 py-3">Template</th>
                 <th className="px-3 py-3">Result</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -1675,7 +2243,7 @@ export function UploadingWorkspace() {
               {isLoadingRecords ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
                     Loading saved records...
@@ -1684,12 +2252,31 @@ export function UploadingWorkspace() {
               ) : pageRecords.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
-                    {records.length === 0
-                      ? "No files processed yet. Drop any receipt image or document above to analyze it with Gemini Vision and save it permanently."
-                      : "No files match the current search or filter."}
+                    {activeFilter === "Draft Templates" ? (
+                      <div className="flex flex-col items-center gap-2.5">
+                        <p>
+                          {effectiveTemplates.summary.draft} saved DRAFT template
+                          {effectiveTemplates.summary.draft === 1 ? "" : "s"}{" "}
+                          awaiting CLI approval (no uploaded records linked to a
+                          draft yet).
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setTemplatesOpen(true)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
+                        >
+                          <FileCode2 className="h-3.5 w-3.5" />
+                          Inspect Draft Templates ({effectiveTemplates.summary.draft})
+                        </button>
+                      </div>
+                    ) : records.length === 0 ? (
+                      "No files processed yet. Drop any receipt image or document above to analyze it with Gemini Vision and save it permanently."
+                    ) : (
+                      "No files match the current search or filter."
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -1722,6 +2309,45 @@ export function UploadingWorkspace() {
                         <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                           {record.detectedType.replaceAll("_", " ")}
                         </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        {(() => {
+                          const tpl = getRecordTemplateMeta(record);
+                          if (!tpl.templateId && !tpl.status && !tpl.reused) {
+                            return (
+                              <span className="text-slate-400 dark:text-slate-500">
+                                —
+                              </span>
+                            );
+                          }
+                          const shortLabel = tpl.templateId
+                            ? tpl.status
+                              ? `${tpl.templateId} (${tpl.status})`
+                              : tpl.templateId
+                            : (tpl.status ?? "");
+                          const badgeClass =
+                            tpl.status === "ACTIVE"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                              : tpl.status === "DRAFT"
+                                ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
+                                : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200";
+                          return (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {shortLabel && (
+                                <span
+                                  className={`inline-flex rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${badgeClass}`}
+                                >
+                                  {shortLabel}
+                                </span>
+                              )}
+                              {tpl.reused && (
+                                <span className="inline-flex rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300">
+                                  ↳ Reused
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 text-slate-700 dark:text-slate-200">
                         <div>
@@ -1861,12 +2487,30 @@ export function UploadingWorkspace() {
         />
       )}
 
+      <DatasetPickerModal
+        open={datasetOpen}
+        onClose={() => setDatasetOpen(false)}
+        onSelectFile={(file, sourceLabel) =>
+          void enqueueFiles([file], sourceLabel)
+        }
+      />
+
+      <TemplatesModal
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        data={effectiveTemplates}
+      />
+
       <CompressionModal
         key={compressionOpen ? oversizedFile?.name ?? "open" : "closed"}
         open={compressionOpen}
         fileInfo={oversizedFile}
-        onClose={() => setCompressionOpen(false)}
+        onClose={() => {
+          oversizedSourceFileRef.current = null;
+          setCompressionOpen(false);
+        }}
         onReplaceFile={() => {
+          oversizedSourceFileRef.current = null;
           setCompressionOpen(false);
           fileInputRef.current?.click();
         }}

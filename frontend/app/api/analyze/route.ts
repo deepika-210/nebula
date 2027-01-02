@@ -1,12 +1,21 @@
 import { NextResponse } from "next/server";
 import type { AnalyzedLineItem, DetectedType } from "@/lib/recordTypes";
 import { restoreImageWithNanoBanana } from "@/lib/nanoBanana";
+import { callGeminiWithRetryAndFallback } from "@/lib/geminiClient";
+import { validateDocument } from "@/lib/verification/validator";
+import { detectConflicts } from "@/lib/verification/conflictDetector";
+import { computeConfidence } from "@/lib/verification/confidence";
 
 interface AnalyzeRequestBody {
   imageDataUrl?: string;
   mimeType?: string;
   fileName?: string;
   skipEnhance?: boolean;
+}
+
+interface SummaryField {
+  label: string;
+  value: string;
 }
 
 interface GeminiAnalysisResult {
@@ -18,6 +27,7 @@ interface GeminiAnalysisResult {
   billNo: string | null;
   currency: string | null;
   lineItems: AnalyzedLineItem[];
+  summary_fields: SummaryField[];
   subtotal: number | null;
   tax: number | null;
   total: number | null;
@@ -146,6 +156,9 @@ function buildStrictPrompt(fileName: string): string {
   "lineItems": [
     { "item": string, "qty": number, "price": number, "confidence": number }
   ],
+  "summary_fields": [
+    { "label": string, "value": string }
+  ],
   "subtotal": number | null,
   "tax": number | null,
   "total": number | null,
@@ -162,7 +175,8 @@ STRICT ACTUAL-TEXT RULES:
    - Transcribe ONLY text actually visible on the receipt/document. NEVER invent, guess, or fabricate store names, items, or prices.
    - Thoroughly scan the ENTIRE receipt (top header, middle, bottom footer, and printed timestamps) for BOTH "date" and "time" in ANY format (e.g., DD/MM/YYYY, MM-DD-YY, Dec 17, 2026, 2026-12-17, 14:32, 2:15 PM). Return null ONLY if genuinely absent.
    - Pair every line item with its EXACT corresponding price on the same horizontal row. Ignore sub-descriptions, modifiers, or promo notes that have no price on their line.
-   - Extract numeric "subtotal", "tax", and "total" values exactly as printed (null if absent). Check internally whether subtotal + tax equals total; note any mismatch or unreadable digit in "detectedIssues".
+   - Extract numeric "subtotal", "tax", and "total" values ONLY if actually printed on the receipt (null if absent). Do NOT invent or assume tax/subtotal. Check internally whether subtotal + tax equals total when all three exist; note any mismatch or unreadable digit in "detectedIssues".
+   - "summary_fields": Capture EVERY summary, payment, total, count, and metadata row actually printed on the receipt using its exact printed label and value (preserving formatting like commas/currency), for example: "Sub Total", "Total Sales", "Total Items", "Tax", "Discount", "Service Charge", "Cash", "Card", "Change", "Queue No", "Bill No", "Receipt No", "Table No", etc. Omit any field that is NOT printed on the receipt — NEVER include null, empty, or assumed rows.
    - Set realistic integer "confidence" scores (0-100) per item and overall "accuracy" (0-100) based on actual legibility.
    - "currency" should be the visible symbol or ISO code (e.g., "USD", "INR", "EUR", "$", "₹") or null.
 3. If isDocumentOrReceipt is false:
@@ -173,65 +187,37 @@ STRICT ACTUAL-TEXT RULES:
 }
 
 async function callGeminiOcr(params: {
-  endpoint: string;
+  apiKey: string;
   prompt: string;
   mimeType: string;
   base64Data: string;
 }) {
-  const baseBody = {
-    contents: [
-      {
-        role: "user",
-        parts: [
-          { text: params.prompt },
-          {
-            inlineData: {
-              mimeType: params.mimeType,
-              data: params.base64Data,
+  return callGeminiWithRetryAndFallback({
+    apiKey: params.apiKey,
+    primaryModel: OCR_MODEL,
+    body: {
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: params.prompt },
+            {
+              inlineData: {
+                mimeType: params.mimeType,
+                data: params.base64Data,
+              },
             },
-          },
-        ],
-      },
-    ],
-  };
-
-  // First try with minimal thinkingLevel for maximum speed on gemini-3.5-flash-lite
-  const fastResponse = await fetch(params.endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...baseBody,
+          ],
+        },
+      ],
       generationConfig: {
         responseMimeType: "application/json",
         thinkingConfig: {
           thinkingLevel: "minimal",
         },
       },
-    }),
+    },
   });
-
-  if (fastResponse.ok) {
-    return fastResponse;
-  }
-
-  // If thinkingConfig is rejected with 400 by the endpoint/model, retry cleanly without it
-  if (fastResponse.status === 400) {
-    const errPreview = await fastResponse.clone().text();
-    if (/thinking/i.test(errPreview)) {
-      return fetch(params.endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...baseBody,
-          generationConfig: {
-            responseMimeType: "application/json",
-          },
-        }),
-      });
-    }
-  }
-
-  return fastResponse;
 }
 
 export async function POST(request: Request) {
@@ -272,15 +258,11 @@ export async function POST(request: Request) {
   const fileName = body.fileName || "uploaded_image";
   const prompt = buildStrictPrompt(fileName);
 
-  const ocrEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${OCR_MODEL}:generateContent?key=${encodeURIComponent(
-    apiKey
-  )}`;
-
   try {
     // Run OCR extraction AND Nano Banana image restoration in PARALLEL
-    const [geminiResponse, enhanceResult] = await Promise.all([
+    const [geminiCall, enhanceResult] = await Promise.all([
       callGeminiOcr({
-        endpoint: ocrEndpoint,
+        apiKey,
         prompt,
         mimeType,
         base64Data,
@@ -298,6 +280,9 @@ export async function POST(request: Request) {
             apiKey,
           }),
     ]);
+
+    const geminiResponse = geminiCall.response;
+    const modelUsed = geminiCall.modelUsed;
 
     if (!geminiResponse.ok) {
       const errorText = await geminiResponse.text();
@@ -377,6 +362,51 @@ export async function POST(request: Request) {
             .filter((x): x is AnalyzedLineItem => x !== null)
         : [];
 
+    const summaryFields: SummaryField[] = [];
+    if (isDoc) {
+      const seenLabels = new Set<string>();
+      const pushField = (rawLabel: unknown, rawValue: unknown) => {
+        const label = toNullableString(rawLabel);
+        let value: string | null = null;
+        if (typeof rawValue === "string") {
+          value = rawValue.trim();
+        } else if (typeof rawValue === "number" && Number.isFinite(rawValue)) {
+          value = String(rawValue);
+        }
+        if (!label || !value) return;
+        const lowerVal = value.toLowerCase();
+        if (
+          lowerVal === "null" ||
+          lowerVal === "none" ||
+          lowerVal === "n/a" ||
+          value === "—" ||
+          value === "-"
+        ) {
+          return;
+        }
+        const key = label.toLowerCase();
+        if (seenLabels.has(key)) return;
+        seenLabels.add(key);
+        summaryFields.push({ label, value });
+      };
+
+      if (Array.isArray(parsed.summary_fields)) {
+        for (const entry of parsed.summary_fields) {
+          const obj = (entry ?? {}) as Record<string, unknown>;
+          pushField(obj.label, obj.value);
+        }
+      } else if (
+        parsed.summary_fields &&
+        typeof parsed.summary_fields === "object"
+      ) {
+        for (const [key, val] of Object.entries(
+          parsed.summary_fields as Record<string, unknown>
+        )) {
+          pushField(key, val);
+        }
+      }
+    }
+
     const subtotal = isDoc ? toNullableNumber(parsed.subtotal) : null;
     const tax = isDoc ? toNullableNumber(parsed.tax) : null;
     const total = isDoc ? toNullableNumber(parsed.total) : null;
@@ -417,6 +447,7 @@ export async function POST(request: Request) {
       billNo: isDoc ? toNullableString(parsed.billNo) : null,
       currency,
       lineItems,
+      summary_fields: summaryFields,
       subtotal,
       tax,
       total,
@@ -441,14 +472,88 @@ export async function POST(request: Request) {
       ),
     };
 
+    // --- Independent Week 2 Validation, Conflict Detection & Confidence ---
+    const imageFields: Record<string, string | number | null> = {
+      merchant: result.merchant,
+      date: result.date,
+      billNo: result.billNo,
+      currency: result.currency,
+      subtotal: result.subtotal,
+      tax: result.tax,
+      total: result.total,
+    };
+    for (const sf of result.summary_fields) {
+      if (!(sf.label in imageFields)) imageFields[sf.label] = sf.value;
+    }
+
+    const validationResult = validateDocument({
+      fields: imageFields,
+      lineItems: result.lineItems.map((it) => ({
+        item: it.item,
+        qty: it.qty,
+        amount: it.price,
+      })),
+      subtotal: result.subtotal,
+      tax: result.tax,
+      total: result.total,
+      issueDate: result.date,
+      isDocument: result.isDocumentOrReceipt,
+    });
+
+    const conflicts = detectConflicts({
+      repeatedEntries: result.summary_fields.map((sf) => ({
+        label: sf.label,
+        value: sf.value,
+        page: 1,
+        source_text: `${sf.label}: ${sf.value}`,
+      })),
+    });
+
+    const lowConfCount = result.lineItems.filter(
+      (i) => i.confidence > 0 && i.confidence < 75
+    ).length;
+
+    const confidence = computeConfidence({
+      modelConfidenceRaw: result.accuracy,
+      fields: validationResult.sanitized_fields,
+      lowConfidenceCount: lowConfCount,
+      totalUnits: Math.max(1, result.lineItems.length),
+      issueTexts: [...result.detectedIssues, result.qualityNotes],
+      conflictCount: conflicts.length,
+      isEmpty: noReadableDocText,
+    });
+
+    const validation = {
+      status: validationResult.status,
+      failed_rules: validationResult.failed_rules,
+      missing_fields: validationResult.missing_fields,
+    };
+
+    const evidence = {
+      page_count: 1,
+      sources: [
+        {
+          label: "Gemini Vision OCR",
+          model: modelUsed,
+          file: fileName,
+        },
+      ],
+      quality_notes: result.qualityNotes,
+    };
+
     // Only apply Nano Banana white-scan restoration to actual documents/receipts
     const useAiEnhanced = isDoc && enhanceResult.restoredByAi && Boolean(enhanceResult.enhancedDataUrl);
     const processingTime = Number(((Date.now() - startedAt) / 1000).toFixed(2));
 
     return NextResponse.json({
       analysis: result,
+      fields: validationResult.sanitized_fields,
+      confidence,
+      validation,
+      conflicts,
+      evidence,
       processingTime,
-      model: OCR_MODEL,
+      model: modelUsed,
       enhancedImageUrl: useAiEnhanced ? enhanceResult.enhancedDataUrl : null,
       enhancedBy: useAiEnhanced ? "nano_banana" : "canvas",
       enhanceModel: useAiEnhanced ? enhanceResult.modelUsed : null,

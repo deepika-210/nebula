@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Literal
 
@@ -20,13 +21,13 @@ IMAGE_EXTENSIONS = {
 }
 HEIC_EXTENSIONS = {".heic", ".heif"}
 PDF_EXTENSIONS = {".pdf"}
-AUDIO_EXTENSIONS = {".wav"}
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac", ".ogg"}
 SUPPORTED_DOCUMENT_EXTENSIONS = IMAGE_EXTENSIONS | PDF_EXTENSIONS
 
 # Formats cv2.imencode handles natively while keeping matching extension.
 OPENCV_OUTPUT_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
-MAX_IMAGE_SIDE = 3000
+MAX_IMAGE_SIDE = 1800
 MIN_PDF_TEXT_CHARS = 12
 DEFAULT_PDF_DPI = 250
 
@@ -44,6 +45,7 @@ _HEIF_BRANDS = {
 }
 
 _heif_registered: bool | None = None
+_PDFIUM_LOCK = threading.Lock()
 
 PdfMode = Literal["text", "scanned", "hybrid"]
 
@@ -253,32 +255,33 @@ def inspect_pdf(pdf_path: str | Path) -> tuple[int, PdfMode]:
     """Validate a PDF file and classify it as 'text', 'scanned', or 'hybrid'."""
     import pypdfium2 as pdfium
 
-    doc = pdfium.PdfDocument(str(pdf_path))
-    try:
-        page_count = len(doc)
-        if page_count == 0:
-            raise ValueError(f"PDF has no pages: {pdf_path}")
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            page_count = len(doc)
+            if page_count == 0:
+                raise ValueError(f"PDF has no pages: {pdf_path}")
 
-        text_pages = 0
-        scanned_pages = 0
-        for idx in range(page_count):
-            page = doc[idx]
-            try:
-                textpage = page.get_textpage()
+            text_pages = 0
+            scanned_pages = 0
+            for idx in range(page_count):
+                page = doc[idx]
                 try:
-                    raw_text = textpage.get_text_range() or ""
+                    textpage = page.get_textpage()
+                    try:
+                        raw_text = textpage.get_text_range() or ""
+                    finally:
+                        textpage.close()
                 finally:
-                    textpage.close()
-            finally:
-                page.close()
+                    page.close()
 
-            alnum_count = sum(1 for ch in raw_text if ch.isalnum())
-            if alnum_count >= MIN_PDF_TEXT_CHARS:
-                text_pages += 1
-            else:
-                scanned_pages += 1
-    finally:
-        doc.close()
+                alnum_count = sum(1 for ch in raw_text if ch.isalnum())
+                if alnum_count >= MIN_PDF_TEXT_CHARS:
+                    text_pages += 1
+                else:
+                    scanned_pages += 1
+        finally:
+            doc.close()
 
     if text_pages > 0 and scanned_pages == 0:
         pdf_mode: PdfMode = "text"
@@ -298,56 +301,57 @@ def extract_pdf_pages(
     """Read a PDF page by page, keeping native text for text pages and rendering scanned pages."""
     import pypdfium2 as pdfium
 
-    doc = pdfium.PdfDocument(str(pdf_path))
     pages: list[dict] = []
-    try:
-        page_count = len(doc)
-        if page_count == 0:
-            raise ValueError(f"PDF has no pages: {pdf_path}")
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            page_count = len(doc)
+            if page_count == 0:
+                raise ValueError(f"PDF has no pages: {pdf_path}")
 
-        for idx in range(page_count):
-            page = doc[idx]
-            try:
-                textpage = page.get_textpage()
+            for idx in range(page_count):
+                page = doc[idx]
                 try:
-                    raw_text = textpage.get_text_range() or ""
-                finally:
-                    textpage.close()
-
-                alnum_count = sum(1 for ch in raw_text if ch.isalnum())
-                if alnum_count >= min_text_chars:
-                    pages.append(
-                        {
-                            "page_number": idx + 1,
-                            "mode": "text",
-                            "text": raw_text,
-                            "image": None,
-                        }
-                    )
-                else:
-                    width_pt, height_pt = page.get_size()
-                    longest_pt = max(float(width_pt), float(height_pt), 1.0)
-                    desired_scale = target_dpi / 72.0
-                    max_scale = max_side / longest_pt
-                    scale = max(1.0, min(desired_scale, max_scale)) if max_scale >= 1.0 else max_scale
-
-                    bitmap = page.render(scale=scale)
+                    textpage = page.get_textpage()
                     try:
-                        pil_img = bitmap.to_pil().copy()
+                        raw_text = textpage.get_text_range() or ""
                     finally:
-                        bitmap.close()
+                        textpage.close()
 
-                    pages.append(
-                        {
-                            "page_number": idx + 1,
-                            "mode": "scanned",
-                            "text": raw_text,
-                            "image": _normalize_to_rgb(pil_img),
-                        }
-                    )
-            finally:
-                page.close()
-    finally:
-        doc.close()
+                    alnum_count = sum(1 for ch in raw_text if ch.isalnum())
+                    if alnum_count >= min_text_chars:
+                        pages.append(
+                            {
+                                "page_number": idx + 1,
+                                "mode": "text",
+                                "text": raw_text,
+                                "image": None,
+                            }
+                        )
+                    else:
+                        width_pt, height_pt = page.get_size()
+                        longest_pt = max(float(width_pt), float(height_pt), 1.0)
+                        desired_scale = target_dpi / 72.0
+                        max_scale = max_side / longest_pt
+                        scale = max(1.0, min(desired_scale, max_scale)) if max_scale >= 1.0 else max_scale
+
+                        bitmap = page.render(scale=scale)
+                        try:
+                            pil_img = bitmap.to_pil().copy()
+                        finally:
+                            bitmap.close()
+
+                        pages.append(
+                            {
+                                "page_number": idx + 1,
+                                "mode": "scanned",
+                                "text": raw_text,
+                                "image": _normalize_to_rgb(pil_img),
+                            }
+                        )
+                finally:
+                    page.close()
+        finally:
+            doc.close()
 
     return pages

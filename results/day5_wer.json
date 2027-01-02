@@ -1,84 +1,191 @@
 {
   "mode": "clean",
-  "overall_wer": 0.7564,
+  "num_clips": 15,
+  "overall_wer": 0.3757,
+  "overall_normalized_wer": 0.289,
+  "avg_confidence": 0.5354,
   "clips": [
     {
+      "file": "20261219_115200_Trim2_clean.wav",
+      "reference_file": "20261219_115200_Trim2.m4a",
+      "reference": "hey everyone thanks for tuning in im david walker and this is where we share the best stories if you need a little dose of something positive and real today youre in the right place im excited youre here so lets get things rolling with some good news and great conversation",
+      "hypothesis": "hey everyone thanks for tuning in im david walker and this is where we share the best stories if you need a little dose of something positive and real today youre in the right place im excited youre here so lets get things rolling with some good news and great conversation",
+      "wer": 0.0,
+      "normalized_wer": 0.0,
+      "confidence": 0.9159,
+      "avg_logprob": -0.1192,
+      "mean_word_probability": 0.9851,
+      "no_speech_prob": 0.0439
+    },
+    {
+      "file": "20261219_115236_Trim1_clean.wav",
+      "reference_file": "20261219_115236_Trim1.m4a",
+      "reference": "not just written words true voice work is about range and performance every compelling narrative demands a certain dramatic weight deliver your message with the confidence of an expert actor and a tone that is immediately cinematic this is the sound of absolute professionalism",
+      "hypothesis": "beyond just reading words true voice work is about range and performance every compelling narrative demands a certain dramatic way deliver your message with the confidence of an expert actor and a tone that is immediately cinematic this is the sound of absolute professionalism",
+      "wer": 0.0682,
+      "normalized_wer": 0.0682,
+      "confidence": 0.8355,
+      "avg_logprob": -0.2834,
+      "mean_word_probability": 0.937,
+      "no_speech_prob": 0.0295
+    },
+    {
       "file": "s2_bwam8s_clean.wav",
+      "reference_file": "s2_bwam8s.wav",
       "reference": "bin white at m eight soon",
-      "hypothesis": "been wider than eight soon",
-      "wer": 0.6667
+      "hypothesis": "been wider than it suits",
+      "wer": 1.0,
+      "normalized_wer": 1.0,
+      "confidence": 0.4145,
+      "avg_logprob": -0.9381,
+      "mean_word_probability": 0.4508,
+      "no_speech_prob": 0.0314
     },
     {
       "file": "s2_lgas3p_clean.wav",
+      "reference_file": "s2_lgas3p.wav",
       "reference": "lay green at s three please",
-      "hypothesis": "by green attest 3 please",
-      "wer": 0.6667
+      "hypothesis": "by green at s3 please",
+      "wer": 0.5,
+      "normalized_wer": 0.1667,
+      "confidence": 0.5587,
+      "avg_logprob": -0.7192,
+      "mean_word_probability": 0.6344,
+      "no_speech_prob": 0.0072
     },
     {
       "file": "s2_lgwg1n_clean.wav",
+      "reference_file": "s2_lgwg1n.wav",
       "reference": "lay green with g one now",
       "hypothesis": "like green with g1 now",
-      "wer": 0.5
+      "wer": 0.5,
+      "normalized_wer": 0.1667,
+      "confidence": 0.6188,
+      "avg_logprob": -0.6064,
+      "mean_word_probability": 0.699,
+      "no_speech_prob": 0.0109
     },
     {
       "file": "s2_lgwg4a_clean.wav",
+      "reference_file": "s2_lgwg4a.wav",
       "reference": "lay green with g four again",
       "hypothesis": "they cream with jeep 4 again",
-      "wer": 0.6667
+      "wer": 0.6667,
+      "normalized_wer": 0.5,
+      "confidence": 0.5029,
+      "avg_logprob": -0.8153,
+      "mean_word_probability": 0.5651,
+      "no_speech_prob": 0.0034
     },
     {
       "file": "s3_briz6p_clean.wav",
+      "reference_file": "s3_briz6p.wav",
       "reference": "bin red in z six please",
       "hypothesis": "been read in z6 please",
-      "wer": 0.6667
+      "wer": 0.6667,
+      "normalized_wer": 0.3333,
+      "confidence": 0.6415,
+      "avg_logprob": -0.481,
+      "mean_word_probability": 0.7454,
+      "no_speech_prob": 0.1181
     },
     {
       "file": "s3_bwam7s_clean.wav",
+      "reference_file": "s3_bwam7s.wav",
       "reference": "bin white at m seven soon",
-      "hypothesis": "ive been wide to that end of 7 soon",
-      "wer": 1.3333
+      "hypothesis": "that big white hat in the set in the suit",
+      "wer": 1.5,
+      "normalized_wer": 1.5,
+      "confidence": 0.5381,
+      "avg_logprob": -0.6796,
+      "mean_word_probability": 0.6268,
+      "no_speech_prob": 0.1014
     },
     {
       "file": "s3_bwam8p_clean.wav",
+      "reference_file": "s3_bwam8p.wav",
       "reference": "bin white at m eight please",
-      "hypothesis": "been white at m8 please",
-      "wer": 0.5
+      "hypothesis": "ben white at m8 please",
+      "wer": 0.5,
+      "normalized_wer": 0.1667,
+      "confidence": 0.4957,
+      "avg_logprob": -0.8223,
+      "mean_word_probability": 0.5681,
+      "no_speech_prob": 0.0321
     },
     {
       "file": "s4_bgbn8a_clean.wav",
+      "reference_file": "s4_bgbn8a.wav",
       "reference": "bin green by n eight again",
-      "hypothesis": "its been great finding together",
-      "wer": 1.0
+      "hypothesis": "well see you in the next video",
+      "wer": 1.1667,
+      "normalized_wer": 1.1667,
+      "confidence": 0.4234,
+      "avg_logprob": -0.9632,
+      "mean_word_probability": 0.5126,
+      "no_speech_prob": 0.1063
     },
     {
       "file": "s4_lbbq5n_clean.wav",
+      "reference_file": "s4_lbbq5n.wav",
       "reference": "lay blue by q five now",
       "hypothesis": "live blue by q5 now",
-      "wer": 0.5
+      "wer": 0.5,
+      "normalized_wer": 0.1667,
+      "confidence": 0.3913,
+      "avg_logprob": -0.9358,
+      "mean_word_probability": 0.3965,
+      "no_speech_prob": 0.0154
     },
     {
       "file": "s4_lbix1n_clean.wav",
+      "reference_file": "s4_lbix1n.wav",
       "reference": "lay blue in x one now",
-      "hypothesis": "they want to do the next one",
-      "wer": 1.1667
+      "hypothesis": "what do you want to do next",
+      "wer": 1.1667,
+      "normalized_wer": 1.1667,
+      "confidence": 0.3909,
+      "avg_logprob": -0.8537,
+      "mean_word_probability": 0.5161,
+      "no_speech_prob": 0.3399
     },
     {
       "file": "s6_pwax1p_clean.wav",
+      "reference_file": "s6_pwax1p.wav",
       "reference": "place white at x one please",
       "hypothesis": "place wise at x1 please",
-      "wer": 0.5
+      "wer": 0.5,
+      "normalized_wer": 0.1667,
+      "confidence": 0.461,
+      "avg_logprob": -0.7501,
+      "mean_word_probability": 0.553,
+      "no_speech_prob": 0.2015
     },
     {
       "file": "s6_sbag3n_clean.wav",
+      "reference_file": "s6_sbag3n.wav",
       "reference": "set blue at g three now",
-      "hypothesis": "such blue and g3",
-      "wer": 0.8333
+      "hypothesis": "thats blue and g3 now",
+      "wer": 0.6667,
+      "normalized_wer": 0.3333,
+      "confidence": 0.5334,
+      "avg_logprob": -0.6469,
+      "mean_word_probability": 0.606,
+      "no_speech_prob": 0.1112
     },
     {
       "file": "s6_sgwv7n_clean.wav",
+      "reference_file": "s6_sgwv7n.wav",
       "reference": "set green with v seven now",
-      "hypothesis": "subscribe to bigsus now",
-      "wer": 0.8333
+      "hypothesis": "subscribe for more videos",
+      "wer": 1.0,
+      "normalized_wer": 1.0,
+      "confidence": 0.309,
+      "avg_logprob": -1.0238,
+      "mean_word_probability": 0.3158,
+      "no_speech_prob": 0.1688
     }
-  ]
+  ],
+  "prop_decrease": 0.65,
+  "avg_snr_gain_db": 2.58
 }

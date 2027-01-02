@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageEnhance
 
 from image_utils import (
     HEIC_EXTENSIONS,
@@ -486,11 +487,71 @@ def rotate_image(image: np.ndarray, angle: float) -> np.ndarray:
     )
 
 
+def camscanner_enhance_bgr(image: np.ndarray) -> np.ndarray:
+    """CamScanner-style natural document enhancement using OpenCV + Pillow.
+
+    Preserves 100% of real pixels and natural paper tones (no harsh pure B/W clipping):
+    1. Gentle edge-preserving denoising (fastNlMeansDenoisingColored / bilateralFilter).
+    2. Local contrast enhancement via CLAHE on the CIE LAB lightness channel.
+    3. Subtle unsharp masking to keep printed text crisp and readable.
+    4. Light Pillow tone polish for clean, even paper appearance.
+    """
+    if image is None or image.size == 0:
+        raise ValueError("Input image array is empty.")
+
+    bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR) if image.ndim == 2 else image.copy()
+    gray_est = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    sigma = estimate_noise_sigma(gray_est)
+
+    # 1. Gentle denoising to reduce grain without blurring fine characters
+    if sigma >= 6.0:
+        h_val = min(7.0, 3.5 + (sigma - 6.0) * 0.25)
+        denoised = cv2.fastNlMeansDenoisingColored(
+            bgr,
+            None,
+            h=h_val,
+            hColor=max(3.0, h_val * 0.85),
+            templateWindowSize=7,
+            searchWindowSize=21,
+        )
+    elif sigma >= 2.5:
+        denoised = cv2.bilateralFilter(bgr, d=5, sigmaColor=24, sigmaSpace=24)
+    else:
+        denoised = bgr
+
+    # 2. CLAHE on the LAB lightness channel to flatten shadows and creases naturally
+    lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    l_enhanced = clahe.apply(l_ch)
+    merged = cv2.merge((l_enhanced, a_ch, b_ch))
+    balanced = cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
+
+    # 3. Subtle unsharp masking so printed text is crisp without halo artifacts
+    amount = 0.22 if sigma >= 6.0 else 0.34
+    blur = cv2.GaussianBlur(balanced, (0, 0), sigmaX=1.0)
+    sharpened = cv2.addWeighted(balanced, 1.0 + amount, blur, -amount, 0)
+
+    # 4. Gentle Pillow tone polish keeping natural clean paper tones
+    rgb = cv2.cvtColor(sharpened, cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(rgb)
+    pil_img = ImageEnhance.Contrast(pil_img).enhance(1.08)
+    pil_img = ImageEnhance.Brightness(pil_img).enhance(1.03)
+    pil_img = ImageEnhance.Color(pil_img).enhance(0.94)
+    return cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
+
+
 def preprocess_image_array_detailed(
     image: np.ndarray,
     enable_crop: bool = True,
+    mode: str = "ocr",
 ) -> tuple[np.ndarray, PreprocessInfo]:
-    """Run the full receipt enhancement pipeline on an in-memory image array."""
+    """Run the receipt enhancement pipeline on an in-memory image array.
+
+    Modes:
+    - "ocr" (default): grayscale ink extraction tuned for PaddleOCR accuracy.
+    - "camscanner": natural color-preserving OpenCV + Pillow enhancement for /compare.
+    """
     if image is None or image.size == 0:
         raise ValueError("Input image array is empty.")
 
@@ -499,6 +560,16 @@ def preprocess_image_array_detailed(
 
     if enable_crop:
         working, info.cropped = auto_crop_receipt(working)
+
+    if mode == "camscanner":
+        gray_est = cv2.cvtColor(working, cv2.COLOR_BGR2GRAY) if working.ndim == 3 else working
+        info.noise_sigma = estimate_noise_sigma(gray_est)
+        enhanced = camscanner_enhance_bgr(working)
+        info.contrast_stretched = True
+        angle = detect_text_angle(enhanced)
+        info.angle = angle
+        result = rotate_image(enhanced, angle) if abs(angle) >= SKEW_MIN_APPLY_DEG else enhanced
+        return result, info
 
     gray, info.red_watermark_suppressed = to_ink_grayscale(working)
     info.noise_sigma = estimate_noise_sigma(gray)

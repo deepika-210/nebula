@@ -156,7 +156,7 @@ function summarizeReviews(reviews: IroSavedReview[]) {
   };
 }
 
-export function readLocalReviews(storageKey = "scanandspeak-feedback"): IroSavedReview[] {
+export function readLocalReviews(storageKey = "nexora-feedback"): IroSavedReview[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -177,7 +177,7 @@ export function answerIroQuery(
   const q = query.toLowerCase().trim();
 
   if (!knowledge) {
-    return "I'm still loading the ScanAndSpeak knowledge base. Try asking again in a moment, or ask about our Receipt OCR, Audio STT, Tech Stack, or File Limits.";
+    return "I'm still loading the NEXORA knowledge base. Try asking again in a moment, or ask about our Receipt OCR, Audio STT, Tech Stack, or File Limits.";
   }
 
   // 1. Live Stats / Ratings / Reviews
@@ -210,7 +210,7 @@ export function answerIroQuery(
     }
 
     const lines = [
-      `Live ScanAndSpeak Stats (from records.json & modalities.json):`,
+      `Live NEXORA Stats (from MongoDB Atlas & modalities):`,
       `• Total files processed: ${m.totalProcessed} (${m.completedCount} completed, ${m.failedCount} failed)`,
       `• Split by type: ${m.imageCount} Images · ${m.audioCount} Audio · ${m.documentCount} Documents`,
       `• Avg. confidence / accuracy: ${m.avgAccuracy !== null ? `${m.avgAccuracy}%` : "No scored files yet"}`,
@@ -275,7 +275,7 @@ export function answerIroQuery(
       .slice(0, 6)
       .map((g) => `• ${g.term}: ${g.purpose}`)
       .join("\n");
-    return `Key Backend Terms in ScanAndSpeak:\n${items}\n\nAsk me about any specific term like "warpPerspective", "Otsu thresholding", "decodeAudioData", "diarization", or "429 fallback"!`;
+    return `Key Backend Terms in NEXORA:\n${items}\n\nAsk me about any specific term like "warpPerspective", "Otsu thresholding", "decodeAudioData", "diarization", or "429 fallback"!`;
   }
 
   // 4. File Formats, Size Limits & Oversize Procedure
@@ -318,7 +318,7 @@ export function answerIroQuery(
   ) {
     const ts = knowledge.techStack;
     return [
-      `ScanAndSpeak Tech Stack:`,
+      `NEXORA Tech Stack:`,
       `• Frontend: ${ts.frontend.slice(0, 5).join(", ")} + OpenCV.js & Web Audio API`,
       `• AI Models: Gemini 3.5 Flash-Lite (Vision OCR & Audio STT) + optional Nano Banana (with free OpenCV.js fallback)`,
       `• Backend Routes: /api/analyze, /api/enhance, /api/analyze-audio, /api/records, /api/modalities, /api/iro/knowledge`,
@@ -327,7 +327,7 @@ export function answerIroQuery(
     ].join("\n");
   }
 
-  // 6. Team / About ScanAndSpeak / NEBULA
+  // 6. Team / About NEXORA / NEBULA
   if (
     q.includes("about") ||
     q.includes("who") ||
@@ -336,7 +336,7 @@ export function answerIroQuery(
     q.includes("deepika") ||
     q.includes("priya") ||
     q.includes("nebula") ||
-    q.includes("scanandspeak") ||
+    q.includes("nexora") ||
     q.includes("mission") ||
     q.includes("problem statement")
   ) {
@@ -344,7 +344,7 @@ export function answerIroQuery(
     const teamLines = p.team
       .map((m) => `• ${m.name} — ${m.role}`)
       .join("\n");
-    return `${p.name}: ${p.summary}\n\nProblem Statement: ${p.problemStatement}\n\nTeam ScanAndSpeak:\n${teamLines}`;
+    return `${p.name}: ${p.summary}\n\nProblem Statement: ${p.problemStatement}\n\nTeam NEXORA:\n${teamLines}`;
   }
 
   // 7. Skills & Techniques per Data Type
@@ -413,12 +413,12 @@ export function answerIroQuery(
     q.includes("secure") ||
     q.includes("auth")
   ) {
-    return "ScanAndSpeak uses Google OAuth 2.0 via NextAuth.js (/api/auth/[...nextauth]) with account selection enabled. Uploaded history stays locally inside frontend/data/. Click \"Sign in with Google\" in the top bar to authenticate.";
+    return "NEXORA uses Google OAuth 2.0 via NextAuth.js (/api/auth/[...nextauth]) with account selection enabled. Processed records persist securely in MongoDB Atlas. Click \"Sign in with Google\" in the top bar to authenticate.";
   }
 
   if (q.includes("dark") || q.includes("light") || q.includes("theme")) {
     return "Toggle between the bright white architectural grid (Light mode) and Dark mode anytime via the Settings gear icon in the top navigation bar. Your preference is saved in localStorage (nebula-theme).";
   }
 
-  return "I'm IRO AI — powered by ScanAndSpeak's live knowledge base! Try asking about:\n• About ScanAndSpeak & Team\n• Tech Stack & API routes\n• Backend Terms (e.g. warpPerspective, Otsu, diarization, 429 fallback)\n• File Limits & oversize compression\n• Live Stats & ratings";
+  return "I'm IRO AI — powered by NEXORA's live knowledge base! Try asking about:\n• About NEXORA & Team\n• Tech Stack & API routes\n• Backend Terms (e.g. warpPerspective, Otsu, diarization, 429 fallback)\n• File Limits & oversize compression\n• Live Stats & ratings";
 }

@@ -1,0 +1,187 @@
+{
+  "dataset_dir": "data/batch_500",
+  "total_documents": 500,
+  "sequential_1_worker": {
+    "batch_id": "C:\\Users\\Admin\\nebula\\data\\batch_500",
+    "input_dir": "C:\\Users\\Admin\\nebula\\data\\batch_500",
+    "db_path": "C:\\Users\\Admin\\nebula\\data\\batch_500_seq.db",
+    "workers": 1,
+    "retry_failed": false,
+    "interrupted": false,
+    "total_discovered": 500,
+    "newly_queued": 500,
+    "total_pending_before_limit": 500,
+    "processed_this_run": 500,
+    "skipped_done": 0,
+    "skipped_failed": 0,
+    "accepted": 400,
+    "sent_to_review": 65,
+    "failed": 15,
+    "duplicates_skipped": 20,
+    "total_time_seconds": 9.5504,
+    "throughput_docs_per_sec": 52.35,
+    "db_totals": {
+      "queued": 0,
+      "done": 485,
+      "failed": 15,
+      "auto_accept": 400,
+      "needs_human_review": 65,
+      "duplicate_skipped": 20
+    }
+  },
+  "concurrent_4_workers": {
+    "batch_id": "C:\\Users\\Admin\\nebula\\data\\batch_500",
+    "input_dir": "C:\\Users\\Admin\\nebula\\data\\batch_500",
+    "db_path": "C:\\Users\\Admin\\nebula\\data\\batch_500_w4.db",
+    "workers": 4,
+    "retry_failed": false,
+    "interrupted": false,
+    "total_discovered": 500,
+    "newly_queued": 500,
+    "total_pending_before_limit": 500,
+    "processed_this_run": 500,
+    "skipped_done": 0,
+    "skipped_failed": 0,
+    "accepted": 400,
+    "sent_to_review": 65,
+    "failed": 15,
+    "duplicates_skipped": 20,
+    "total_time_seconds": 6.2491,
+    "throughput_docs_per_sec": 80.01,
+    "db_totals": {
+      "queued": 0,
+      "done": 485,
+      "failed": 15,
+      "auto_accept": 400,
+      "needs_human_review": 65,
+      "duplicate_skipped": 20
+    }
+  },
+  "failures_recorded": [
+    {
+      "filename": "doc_486_empty.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_486_empty.pdf",
+      "error_reason": "Empty (0-byte) file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_486_empty.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.736144+00:00"
+    },
+    {
+      "filename": "doc_487_bad_header.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_487_bad_header.pdf",
+      "error_reason": "Invalid PDF file blocked (missing %PDF- header): C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_487_bad_header.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.741828+00:00"
+    },
+    {
+      "filename": "doc_488_truncated.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_488_truncated.pdf",
+      "error_reason": "Invalid or unreadable PDF file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_488_truncated.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.766903+00:00"
+    },
+    {
+      "filename": "doc_489_unsupported.txt",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_489_unsupported.txt",
+      "error_reason": "Unsupported file extension '.txt' for C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_489_unsupported.txt. Allowed: ['.bmp', '.flac', '.heic', '.heif', '.jpeg', '.jpg', '.m4a', '.mp3', '.ogg', '.pdf', '.png', '.tif', '.tiff', '.wav', '.webp']",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.745243+00:00"
+    },
+    {
+      "filename": "doc_490_empty.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_490_empty.pdf",
+      "error_reason": "Empty (0-byte) file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_490_empty.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.751148+00:00"
+    },
+    {
+      "filename": "doc_491_bad_header.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_491_bad_header.pdf",
+      "error_reason": "Invalid PDF file blocked (missing %PDF- header): C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_491_bad_header.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.754928+00:00"
+    },
+    {
+      "filename": "doc_492_truncated.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_492_truncated.pdf",
+      "error_reason": "Invalid or unreadable PDF file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_492_truncated.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.770919+00:00"
+    },
+    {
+      "filename": "doc_493_unsupported.txt",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_493_unsupported.txt",
+      "error_reason": "Unsupported file extension '.txt' for C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_493_unsupported.txt. Allowed: ['.bmp', '.flac', '.heic', '.heif', '.jpeg', '.jpg', '.m4a', '.mp3', '.ogg', '.pdf', '.png', '.tif', '.tiff', '.wav', '.webp']",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.761086+00:00"
+    },
+    {
+      "filename": "doc_494_empty.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_494_empty.pdf",
+      "error_reason": "Empty (0-byte) file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_494_empty.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.763989+00:00"
+    },
+    {
+      "filename": "doc_495_bad_header.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_495_bad_header.pdf",
+      "error_reason": "Invalid PDF file blocked (missing %PDF- header): C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_495_bad_header.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.774136+00:00"
+    },
+    {
+      "filename": "doc_496_truncated.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_496_truncated.pdf",
+      "error_reason": "Invalid or unreadable PDF file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_496_truncated.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.780385+00:00"
+    },
+    {
+      "filename": "doc_497_unsupported.txt",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_497_unsupported.txt",
+      "error_reason": "Unsupported file extension '.txt' for C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_497_unsupported.txt. Allowed: ['.bmp', '.flac', '.heic', '.heif', '.jpeg', '.jpg', '.m4a', '.mp3', '.ogg', '.pdf', '.png', '.tif', '.tiff', '.wav', '.webp']",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.776811+00:00"
+    },
+    {
+      "filename": "doc_498_empty.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_498_empty.pdf",
+      "error_reason": "Empty (0-byte) file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_498_empty.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.778937+00:00"
+    },
+    {
+      "filename": "doc_499_bad_header.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_499_bad_header.pdf",
+      "error_reason": "Invalid PDF file blocked (missing %PDF- header): C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_499_bad_header.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.782542+00:00"
+    },
+    {
+      "filename": "doc_500_truncated.pdf",
+      "file_path": "C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_500_truncated.pdf",
+      "error_reason": "Invalid or unreadable PDF file blocked: C:\\Users\\Admin\\nebula\\data\\batch_500\\doc_500_truncated.pdf",
+      "attempts": 1,
+      "updated_at": "2026-12-31T14:11:16.784150+00:00"
+    }
+  ],
+  "recovery_proof": {
+    "run_1_stopped_after_200": {
+      "processed_this_run": 200,
+      "remaining_queued": 300,
+      "total_time_seconds": 3.503
+    },
+    "run_2_resumed_remaining": {
+      "processed_this_run": 300,
+      "skipped_done": 200,
+      "skipped_failed": 0,
+      "remaining_queued": 0,
+      "total_time_seconds": 3.9387
+    },
+    "run_3_idempotent_rerun": {
+      "processed_this_run": 0,
+      "skipped_done": 485,
+      "skipped_failed": 15,
+      "remaining_queued": 0
+    }
+  }
+}

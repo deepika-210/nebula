@@ -1,0 +1,69 @@
+{
+  "generated_at": "2027-01-02T08:26:19.548380+00:00",
+  "total_samples": 45,
+  "total_fields": 215,
+  "targeted_category": "Recognition",
+  "accuracy_before_pct": 57.67,
+  "accuracy_after_pct": 80.0,
+  "accuracy_delta_pct": 22.33,
+  "wrong_before": 91,
+  "wrong_after": 43,
+  "wrong_delta": -48,
+  "avg_latency_before_ms": 4.62,
+  "avg_latency_after_ms": 7.03,
+  "targeted_before": 38,
+  "targeted_after": 21,
+  "targeted_delta": -17,
+  "no_regression": true,
+  "categories": [
+    {
+      "category": "Input quality",
+      "before_count": 23,
+      "before_pct": 25.3,
+      "after_count": 18,
+      "delta": -5
+    },
+    {
+      "category": "Preprocessing damage",
+      "before_count": 1,
+      "before_pct": 1.1,
+      "after_count": 1,
+      "delta": 0
+    },
+    {
+      "category": "Recognition",
+      "before_count": 38,
+      "before_pct": 41.8,
+      "after_count": 21,
+      "delta": -17
+    },
+    {
+      "category": "Template/mapping",
+      "before_count": 2,
+      "before_pct": 2.2,
+      "after_count": 0,
+      "delta": -2
+    },
+    {
+      "category": "Normalisation",
+      "before_count": 22,
+      "before_pct": 24.2,
+      "after_count": 0,
+      "delta": -22
+    },
+    {
+      "category": "Missed by checks",
+      "before_count": 2,
+      "before_pct": 2.2,
+      "after_count": 0,
+      "delta": -2
+    },
+    {
+      "category": "False alarm",
+      "before_count": 3,
+      "before_pct": 3.3,
+      "after_count": 3,
+      "delta": 0
+    }
+  ]
+}

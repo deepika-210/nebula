@@ -1,0 +1,96 @@
+[
+  {
+    "template_id": "tpl_university_fee_receipt_v1",
+    "status": "ACTIVE",
+    "headings": [
+      "EVERGREEN INSTITUTE OF TECHNOLOGY",
+      "Official Student Fee Receipt"
+    ],
+    "labels": [
+      "Receipt No",
+      "Roll Number",
+      "Student Name",
+      "Issue Date",
+      "Due Date",
+      "Total Paid"
+    ],
+    "field_rules": {
+      "receipt_no": {
+        "source_label": "Receipt No",
+        "type": "string"
+      },
+      "roll_number": {
+        "source_label": "Roll Number",
+        "type": "string"
+      },
+      "student_name": {
+        "source_label": "Student Name",
+        "type": "string"
+      },
+      "issue_date": {
+        "source_label": "Issue Date",
+        "type": "date"
+      },
+      "due_date": {
+        "source_label": "Due Date",
+        "type": "date"
+      },
+      "total": {
+        "source_label": "Total Paid",
+        "type": "number"
+      }
+    },
+    "layout_signature": "seed_fee_receipt_v1",
+    "created_from": "01_clean_fee_receipt.pdf",
+    "created_by": "seed",
+    "reused_count": 4,
+    "created_at": "2027-01-02T07:15:00+00:00"
+  },
+  {
+    "template_id": "tpl_cloud_invoice_draft_v1",
+    "status": "DRAFT",
+    "headings": [
+      "SKYLINE CLOUD SYSTEMS",
+      "Tax Invoice"
+    ],
+    "labels": [
+      "Invoice No",
+      "Client",
+      "Issue Date",
+      "Due Date",
+      "Subtotal",
+      "Total Due"
+    ],
+    "field_rules": {
+      "invoice_no": {
+        "source_label": "Invoice No",
+        "type": "string"
+      },
+      "client": {
+        "source_label": "Client",
+        "type": "string"
+      },
+      "issue_date": {
+        "source_label": "Issue Date",
+        "type": "date"
+      },
+      "due_date": {
+        "source_label": "Due Date",
+        "type": "date"
+      },
+      "subtotal": {
+        "source_label": "Subtotal",
+        "type": "number"
+      },
+      "total": {
+        "source_label": "Total Due",
+        "type": "number"
+      }
+    },
+    "layout_signature": "seed_cloud_inv_v1",
+    "created_from": "02_clean_cloud_invoice.pdf",
+    "created_by": "seed",
+    "reused_count": 2,
+    "created_at": "2027-01-02T07:16:00+00:00"
+  }
+]

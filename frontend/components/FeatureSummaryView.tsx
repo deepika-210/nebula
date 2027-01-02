@@ -279,7 +279,7 @@ export function FeatureSummaryView() {
       .join("\n");
     triggerFileDownload(
       csv,
-      "scanandspeak_feature_summary_export.csv",
+      "nexora_feature_summary_export.csv",
       "text/csv;charset=utf-8;"
     );
   };
@@ -384,7 +384,7 @@ export function FeatureSummaryView() {
             </h1>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
               Explore the 22+ verified file formats, input methods, and
-              extraction capabilities supported across ScanAndSpeak&apos;s
+              extraction capabilities supported across NEXORA&apos;s
               dual-track AI pipelines.
             </p>
           </div>

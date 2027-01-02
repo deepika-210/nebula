@@ -1,24 +1,24 @@
 {
   "schemaVersion": "1.0.0",
   "projectInfo": {
-    "name": "ScanAndSpeak",
-    "subtitle": "Powered by Dual-Track AI • NEBULA Problem Statement",
+    "name": "NEXORA",
+    "subtitle": "Turn Any Input into Intelligence • NEBULA Problem Statement",
     "problemStatement": "NEBULA — solving real-world noisy, skewed, and degraded multi-modal inputs (vision + audio) with high extraction accuracy and fast latency.",
-    "summary": "ScanAndSpeak is a unified dual-track AI platform that turns crumpled or blurry receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
+    "summary": "NEXORA is a unified dual-track AI platform that turns crumpled or blurry receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
     "mission": "Bridge messy real-world captures and clean machine-readable schemas (JSON, CSV, TXT, PNG) inside a transparent Before vs. After verification workspace.",
     "routes": [
-      { "path": "/", "purpose": "Overview landing page featuring the ScanAndSpeak logo and 3-step How It Works cards." },
+      { "path": "/", "purpose": "Overview landing page featuring the NEXORA logo and 3-step How It Works cards." },
       { "path": "/uploading", "purpose": "Universal drag-and-drop Upload Hub with extraction profile pills, live Camera, Audio Recorder, Google Drive picker, Ctrl+V paste, >25MB Compression Modal, and live processing queue." },
       { "path": "/compare", "purpose": "Side-by-side Before vs. After comparison workspace for images, audio (real waveform + playback), and multi-page PDFs with export controls." },
       { "path": "/feature-summary", "purpose": "Interactive grid of all 21 supported input modalities across 5 categories with clickable Pipeline Diagnostic & Workflow Modals and live DB summary table." },
-      { "path": "/about", "purpose": "Project mission, Team ScanAndSpeak profiles, benchmark datasets, live workload metrics, interactive star-rating feedback, and roadmap." },
+      { "path": "/about", "purpose": "Project mission, Team NEXORA profiles, benchmark datasets, live workload metrics, interactive star-rating feedback, and roadmap." },
       { "path": "/login", "purpose": "Google OAuth 2.0 sign-in screen powered by NextAuth." }
     ],
     "team": [
       {
         "name": "Samar Varshney",
         "role": "Project Lead & Full-Stack Architecture",
-        "focus": "Led the ScanAndSpeak architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and persistent local database.",
+        "focus": "Led the NEXORA architecture, Next.js workspace, Gemini API integrations, OpenCV.js scanning workflow, and MongoDB Atlas persistence.",
         "skills": ["Next.js", "TypeScript", "Gemini API", "OpenCV.js", "Local Persistence"]
       },
       {
@@ -199,7 +199,7 @@
       "Local JSON persistence: frontend/data/modalities.json (21 modality blueprints)",
       "Local JSON persistence: frontend/data/iro_knowledge.json (this Iro knowledge base)",
       "Local media directory: frontend/data/uploads/ (saved original/enhanced images & audio files)",
-      "Browser localStorage: scanandspeak-feedback (user star ratings & reviews) and nebula-theme (Light/Dark preference)"
+      "Browser localStorage: nexora-feedback (user star ratings & reviews) and nebula-theme (Light/Dark preference)"
     ],
     "languages": [
       "TypeScript",
@@ -335,7 +335,7 @@
     "recordsSource": "frontend/data/records.json",
     "modalitiesSource": "frontend/data/modalities.json",
     "knowledgeSource": "frontend/data/iro_knowledge.json",
-    "reviewsStorageKey": "scanandspeak-feedback",
+    "reviewsStorageKey": "nexora-feedback",
     "trackedMetrics": [
       "Total files processed (completed vs. failed)",
       "Category breakdown (Images vs. Audio vs. Documents)",

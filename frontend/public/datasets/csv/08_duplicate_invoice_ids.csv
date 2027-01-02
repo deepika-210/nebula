@@ -1,0 +1,8 @@
+Invoice_ID,Date,Vendor,Amount,Currency,Department,Note
+INV-9001,2026-11-03,Delta Telecom,210.00,USD,IT,Original entry
+INV-9002,2026-11-05,Spark Cloud,640.00,USD,Engineering,Clean
+INV-9001,2026-11-03,Delta Telecom,210.00,USD,IT,Duplicate ID detected
+INV-9003,2026-11-11,Urban Print Co,125.00,USD,Marketing,Clean
+INV-9004,2026-11-14,FastFreight,390.00,USD,Operations,Original entry
+INV-9004,2026-11-15,FastFreight,415.00,USD,Operations,Duplicate ID with conflicting amount
+INV-9005,2026-11-20,GreenEnergy,275.00,USD,Facilities,Clean

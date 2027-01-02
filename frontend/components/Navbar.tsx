@@ -13,7 +13,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { NebulaLogo, TeamNebulaPill } from "./NebulaLogo";
+import { NebulaLogo } from "./NebulaLogo";
 import { GoogleIcon } from "./GoogleIcon";
 import { useTheme } from "./ThemeProvider";
 
@@ -41,8 +41,40 @@ export function Navbar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const [llmEngine, setLlmEngine] = useState<"ollama" | "gemini" | "offline">(
+    "offline"
+  );
   const settingsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/templates", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          body: {
+            ollama?: {
+              running?: boolean;
+              active_engine?: "ollama" | "gemini" | "offline";
+            };
+          } | null
+        ) => {
+          if (!active || !body?.ollama) return;
+          if (body.ollama.active_engine) {
+            setLlmEngine(body.ollama.active_engine);
+          } else if (body.ollama.running) {
+            setLlmEngine("ollama");
+          }
+        }
+      )
+      .catch(() => {
+        // Default quietly to Offline on production/Vercel with no console errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const user = session?.user;
   const isAuthenticated = status === "authenticated" && Boolean(user);
@@ -71,21 +103,18 @@ export function Navbar() {
   }, [settingsOpen, profileOpen]);
 
   return (
-    <header className="nebula-navbar sticky top-0 z-40 w-full">
+    <header className="nebula-navbar sticky top-0 z-50 w-full">
       <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        {/* Left: Brand Logo + TEAM NEBULA pill */}
-        <div className="flex shrink-0 items-center gap-3">
+        {/* Left: Brand Logo */}
+        <div className="flex shrink-0 items-center">
           <Link
             href="/"
-            className="flex items-center gap-2.5 transition-opacity hover:opacity-90"
+            className="flex items-center gap-2 transition-opacity hover:opacity-90"
             onClick={() => setMobileOpen(false)}
+            aria-label="NEXORA Home"
           >
-            <NebulaLogo size={32} />
-            <span className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-white">
-              Scan<span className="text-blue-600 dark:text-blue-400">And</span>Speak
-            </span>
+            <NebulaLogo variant="navbar" />
           </Link>
-          <TeamNebulaPill className="hidden sm:inline-flex" />
         </div>
 
         {/* Center: Primary Navigation Links */}
@@ -124,8 +153,42 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right: Settings Light/Dark Toggle & Auth Controls */}
+        {/* Right: Ollama Status Pill, Settings Light/Dark Toggle & Auth Controls */}
         <div className="focus-group-subtle flex shrink-0 items-center gap-2 sm:gap-2.5">
+          {/* Compact Draft LLM Status Pill (Ollama / Gemini Fallback / Offline) */}
+          <Link
+            href="/templates"
+            title={
+              llmEngine === "ollama"
+                ? "Local Ollama LLM is running — click to view templates"
+                : llmEngine === "gemini"
+                  ? "Ollama offline; Gemini API fallback is ready for drafting new templates"
+                  : "Ollama offline (ACTIVE templates continue working) — click to view templates"
+            }
+            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors sm:inline-flex ${
+              llmEngine === "ollama"
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                : llmEngine === "gemini"
+                  ? "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25"
+                  : "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                llmEngine === "ollama"
+                  ? "bg-emerald-500"
+                  : llmEngine === "gemini"
+                    ? "bg-blue-500"
+                    : "bg-amber-500"
+              }`}
+            />
+            {llmEngine === "ollama"
+              ? "Ollama: Ready"
+              : llmEngine === "gemini"
+                ? "Gemini Fallback: Ready"
+                : "Ollama: Offline"}
+          </Link>
+
           {/* Settings Light / Dark Toggle Popover */}
           <div className="relative" ref={settingsRef}>
             <button
@@ -304,10 +367,6 @@ export function Navbar() {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md md:hidden dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="mb-2 flex items-center">
-            <TeamNebulaPill />
-          </div>
-
           {isAuthenticated && user && (
             <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/80">
               <div className="flex min-w-0 items-center gap-2.5">

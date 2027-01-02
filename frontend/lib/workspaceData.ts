@@ -45,8 +45,10 @@ export const EXTRACTION_PROFILE_CONFIGS: ExtractionProfileConfig[] = [
   {
     id: "auto",
     label: "Auto-Detect (Recommended)",
-    accept: "image/*,audio/*,.pdf,.csv,.xlsx,.docx,.txt",
-    helperCaption: "Supports Images, Audio, Documents, Tables • Max 25MB limit",
+    accept:
+      "image/*,.opus,.ogg,.oga,.m4a,.aac,.mpeg,.mp3,.wav,.flac,.webm,audio/*,.pdf,.csv,.xlsx,.docx,.txt",
+    helperCaption:
+      "Supports Images, Audio (.opus, .ogg, .m4a, .aac, .mpeg, .mp3, .wav), Documents, Tables • Max 25MB limit",
     routeSummary:
       "Detects MIME type and routes automatically (Image → Gemini Vision, Audio → Librosa+Faster-Whisper, PDF/CSV → Document/Table Parser).",
     pipelineLabel: "Auto-Detect AI Pipeline",
@@ -64,9 +66,9 @@ export const EXTRACTION_PROFILE_CONFIGS: ExtractionProfileConfig[] = [
   {
     id: "audio",
     label: "Audio Speech-to-Text",
-    accept: "audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm",
+    accept: ".opus,.ogg,.oga,.m4a,.aac,.mpeg,.mp3,.wav,.flac,.webm,audio/*",
     helperCaption:
-      "Accepts Audio Recordings (.wav, .mp3, .m4a, .flac, .ogg, .webm) • Max 25MB limit",
+      "Accepts Audio & WhatsApp Voice Notes (.opus, .ogg, .m4a, .aac, .mpeg, .mp3, .wav, .flac, .webm) • Max 25MB limit",
     routeSummary: "Librosa + Noisereduce + Faster-Whisper transcription.",
     pipelineLabel: "Librosa + Faster-Whisper",
   },

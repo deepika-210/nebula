@@ -1,132 +1,55 @@
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import type {
-  AnalyzedLineItem,
-  AudioEntities,
-  AudioSegment,
-  DbRecord,
-  DetectedType,
-  WorkspaceKpis,
+import { connectToDatabase } from "@/lib/mongodb";
+import { RecordModel, serializeRecord } from "@/models/Record";
+import {
+  computeCategoryCounts,
+  computeKpis,
+  type AnalyzedLineItem,
+  type AudioEntities,
+  type AudioSegment,
+  type CategoryCounts,
+  type DbRecord,
+  type DetectedType,
+  type WorkspaceKpis,
 } from "./recordTypes";
+
+export { computeCategoryCounts, computeKpis };
 
 export type {
   AnalyzedLineItem,
   AudioEntities,
   AudioSegment,
+  CategoryCounts,
   DbRecord,
   DetectedType,
   WorkspaceKpis,
 };
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
-const RECORDS_FILE = path.join(DATA_DIR, "records.json");
+// Keep stored inline media URLs safely beneath MongoDB's 16 MB BSON document limit
+const MAX_INLINE_DATA_URL_LENGTH = 10 * 1024 * 1024;
 
-function ensureStorage() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function sanitizeMediaUrl(url: string | null | undefined): string | null {
+  if (!url || typeof url !== "string") return null;
+  if (url.startsWith("data:") && url.length > MAX_INLINE_DATA_URL_LENGTH) {
+    return null;
   }
-  if (!fs.existsSync(UPLOADS_DIR)) {
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  return url;
+}
+
+export async function readAllRecords(options?: {
+  includeMedia?: boolean;
+}): Promise<DbRecord[]> {
+  await connectToDatabase();
+  const query = RecordModel.find({}).sort({ createdAt: -1 });
+  // Exclude large base64 data URLs and raw PDF binaries from list responses so /api/records stays tiny and fast.
+  // Individual record lookups (getRecordById) still return full media URLs for /compare (binary PDF served via /api/records/[id]/file).
+  if (!options?.includeMedia) {
+    query.select("-originalImageUrl -enhancedImageUrl -audioUrl -originalPdfData");
+  } else {
+    query.select("-originalPdfData");
   }
-  if (!fs.existsSync(RECORDS_FILE)) {
-    fs.writeFileSync(RECORDS_FILE, "[]", "utf8");
-  }
-}
-
-export function getUploadsDir(): string {
-  ensureStorage();
-  return UPLOADS_DIR;
-}
-
-export function readAllRecords(): DbRecord[] {
-  ensureStorage();
-  try {
-    const raw = fs.readFileSync(RECORDS_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as DbRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeAllRecords(records: DbRecord[]) {
-  ensureStorage();
-  fs.writeFileSync(RECORDS_FILE, JSON.stringify(records, null, 2), "utf8");
-}
-
-export function computeKpis(records: DbRecord[]): WorkspaceKpis {
-  const totalProcessed = records.length;
-  const timed = records.filter(
-    (r) =>
-      r.status === "Completed" &&
-      typeof r.processingTime === "number" &&
-      r.processingTime > 0
-  );
-  const scored = records.filter(
-    (r) =>
-      r.status === "Completed" &&
-      typeof r.accuracy === "number" &&
-      r.accuracy > 0
-  );
-
-  const avgProcessingTime =
-    timed.length > 0
-      ? Number(
-          (
-            timed.reduce((sum, r) => sum + r.processingTime, 0) / timed.length
-          ).toFixed(1)
-        )
-      : null;
-
-  const overallAccuracy =
-    scored.length > 0
-      ? Number(
-          (
-            scored.reduce((sum, r) => sum + (r.accuracy ?? 0), 0) / scored.length
-          ).toFixed(1)
-        )
-      : null;
-
-  return {
-    totalProcessed,
-    avgProcessingTime,
-    overallAccuracy,
-  };
-}
-
-function extensionForMime(mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  if (lower.includes("png")) return "png";
-  if (lower.includes("webp")) return "webp";
-  if (lower.includes("gif")) return "gif";
-  if (lower.includes("jpeg") || lower.includes("jpg")) return "jpg";
-  if (lower.includes("wav")) return "wav";
-  if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
-  if (lower.includes("webm")) return "webm";
-  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
-  if (lower.includes("ogg")) return "ogg";
-  if (lower.includes("flac")) return "flac";
-  return "bin";
-}
-
-function persistDataUrlMedia(
-  dataUrl: string,
-  recordId: string,
-  suffix: "original" | "enhanced" | "audio"
-): string | null {
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
-
-  const mimeType = match[1];
-  const base64Body = match[2];
-  const ext = extensionForMime(mimeType);
-  const safeName = `${recordId}_${suffix}.${ext}`;
-  const targetPath = path.join(getUploadsDir(), safeName);
-  const buffer = Buffer.from(base64Body, "base64");
-  fs.writeFileSync(targetPath, buffer);
-  return `/api/uploads/${safeName}`;
+  const docs = await query.lean<Record<string, unknown>[]>();
+  return docs.map((doc) => serializeRecord(doc));
 }
 
 export interface CreateRecordInput {
@@ -168,29 +91,20 @@ export interface CreateRecordInput {
   speakersCount?: number | null;
   waveformPeaks?: number[];
   extractedJson?: Record<string, unknown>;
+  userEmail?: string | null;
 }
 
-export function createRecord(input: CreateRecordInput): DbRecord {
-  ensureStorage();
+export async function createRecord(input: CreateRecordInput): Promise<DbRecord> {
+  await connectToDatabase();
+
   const id =
     input.id && /^[a-zA-Z0-9_-]+$/.test(input.id)
       ? input.id
       : `rec_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
 
-  let originalImageUrl: string | null = input.originalImageUrl ?? null;
-  if (originalImageUrl && originalImageUrl.startsWith("data:image/")) {
-    originalImageUrl = persistDataUrlMedia(originalImageUrl, id, "original");
-  }
-
-  let enhancedImageUrl: string | null = input.enhancedImageUrl ?? null;
-  if (enhancedImageUrl && enhancedImageUrl.startsWith("data:image/")) {
-    enhancedImageUrl = persistDataUrlMedia(enhancedImageUrl, id, "enhanced");
-  }
-
-  let audioUrl: string | null = input.audioUrl ?? null;
-  if (audioUrl && audioUrl.startsWith("data:audio/")) {
-    audioUrl = persistDataUrlMedia(audioUrl, id, "audio");
-  }
+  const originalImageUrl = sanitizeMediaUrl(input.originalImageUrl);
+  const enhancedImageUrl = sanitizeMediaUrl(input.enhancedImageUrl);
+  const audioUrl = sanitizeMediaUrl(input.audioUrl);
 
   const sizeLabel =
     input.sizeLabel ||
@@ -208,7 +122,7 @@ export function createRecord(input: CreateRecordInput): DbRecord {
 
   const ext = input.fileName.split(".").pop()?.toUpperCase() || "FILE";
   const contentType =
-    input.contentType ??
+    input.contentType ||
     (category === "Failed"
       ? "Executable / Blocked"
       : category === "Images"
@@ -220,7 +134,7 @@ export function createRecord(input: CreateRecordInput): DbRecord {
             : `Document / ${ext}`);
 
   const pipelineType =
-    input.pipelineType ??
+    input.pipelineType ||
     (category === "Failed"
       ? "Ingest Guardrail (src/ingest.py)"
       : category === "Images"
@@ -232,7 +146,7 @@ export function createRecord(input: CreateRecordInput): DbRecord {
             : "Document Parser + OCR");
 
   const availability =
-    input.availability ??
+    input.availability ||
     (input.status === "Failed"
       ? "Unsupported/executable MIME type blocked"
       : category === "Audio" && typeof input.accuracy === "number"
@@ -245,7 +159,7 @@ export function createRecord(input: CreateRecordInput): DbRecord {
               ? "General Image"
               : "Processed");
 
-  const record: DbRecord = {
+  const created = await RecordModel.create({
     id,
     fileName: input.fileName,
     mimeType: input.mimeType,
@@ -290,82 +204,138 @@ export function createRecord(input: CreateRecordInput): DbRecord {
       ? input.waveformPeaks
       : [],
     extractedJson: input.extractedJson ?? {},
-    createdAt: new Date().toISOString(),
-  };
+    userEmail: input.userEmail ?? null,
+  });
 
-  const records = readAllRecords();
-  records.unshift(record);
-  writeAllRecords(records);
-
-  return record;
+  return serializeRecord(created.toObject() as unknown as Record<string, unknown>);
 }
 
-export function getRecordById(id: string): DbRecord | null {
-  const records = readAllRecords();
-  return records.find((r) => r.id === id) ?? null;
+export async function getRecordById(id: string): Promise<DbRecord | null> {
+  await connectToDatabase();
+  const doc = await RecordModel.findOne({ id })
+    .select("-originalPdfData")
+    .lean<Record<string, unknown> | null>();
+  return doc ? serializeRecord(doc) : null;
 }
 
-export function updateRecordById(
+// Keep raw PDF binaries stored inline in MongoDB safely beneath the 16 MB BSON limit
+export const MAX_STORED_PDF_BYTES = 10 * 1024 * 1024;
+
+export async function saveRecordPdfById(
   id: string,
-  patch: {
-    enhancedImageUrl?: string | null;
-    enhancedBy?: DbRecord["enhancedBy"];
+  pdfBuffer: Buffer
+): Promise<boolean> {
+  if (!pdfBuffer || pdfBuffer.length === 0 || pdfBuffer.length > MAX_STORED_PDF_BYTES) {
+    return false;
   }
-): DbRecord | null {
-  const records = readAllRecords();
-  const idx = records.findIndex((r) => r.id === id);
-  if (idx === -1) return null;
+  await connectToDatabase();
+  const updated = await RecordModel.findOneAndUpdate(
+    { id },
+    { $set: { originalPdfData: pdfBuffer, hasOriginalPdf: true } },
+    { new: false }
+  ).select("_id");
+  return Boolean(updated);
+}
 
-  const existing = records[idx];
-  let nextEnhancedUrl = existing.enhancedImageUrl;
-  if (patch.enhancedImageUrl) {
-    if (patch.enhancedImageUrl.startsWith("data:image/")) {
-      const persisted = persistDataUrlMedia(
-        patch.enhancedImageUrl,
-        id,
-        "enhanced"
-      );
-      if (persisted) nextEnhancedUrl = persisted;
-    } else {
-      nextEnhancedUrl = patch.enhancedImageUrl;
-    }
-  }
+export async function getRecordPdfById(
+  id: string
+): Promise<{ fileName: string; data: Buffer } | null> {
+  await connectToDatabase();
+  const doc = await RecordModel.findOne({ id })
+    .select("fileName originalPdfData")
+    .lean<{ fileName?: string; originalPdfData?: Buffer | { buffer?: Buffer } | null } | null>();
 
-  const updated: DbRecord = {
-    ...existing,
-    enhancedImageUrl: nextEnhancedUrl,
-    enhancedBy:
-      patch.enhancedBy !== undefined ? patch.enhancedBy : existing.enhancedBy,
+  if (!doc || !doc.originalPdfData) return null;
+
+  const raw = doc.originalPdfData;
+  const buffer = Buffer.isBuffer(raw)
+    ? raw
+    : raw && typeof raw === "object" && Buffer.isBuffer(raw.buffer)
+      ? raw.buffer
+      : null;
+
+  if (!buffer || buffer.length === 0) return null;
+  return {
+    fileName: doc.fileName || "document.pdf",
+    data: buffer,
   };
-  records[idx] = updated;
-  writeAllRecords(records);
-  return updated;
 }
 
-function tryDeleteUploadedFile(url: string | null | undefined) {
-  if (!url || !url.startsWith("/api/uploads/")) return;
-  const filename = path.basename(url);
-  if (!/^[a-zA-Z0-9._-]+$/.test(filename)) return;
-  const filePath = path.join(getUploadsDir(), filename);
-  try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+export async function updateRecordById(
+  id: string,
+  patch: Partial<{
+    enhancedImageUrl: string | null;
+    enhancedBy: DbRecord["enhancedBy"];
+    detectedType: DetectedType;
+    isDocumentOrReceipt: boolean;
+    merchant: string | null;
+    date: string | null;
+    billNo: string | null;
+    currency: string | null;
+    lineItems: AnalyzedLineItem[];
+    subtotal: number | null;
+    tax: number | null;
+    total: number | null;
+    detectedIssues: string[];
+    summary: string;
+    qualityNotes: string | null;
+    accuracy: number | null;
+    processingTime: number;
+    status: "Completed" | "Failed";
+    availability: string;
+    pipelineType: string;
+    extractedJson: Record<string, unknown>;
+  }>
+): Promise<DbRecord | null> {
+  await connectToDatabase();
+
+  const updateFields: Record<string, unknown> = {};
+  if (patch.enhancedImageUrl !== undefined) {
+    const safeUrl = sanitizeMediaUrl(patch.enhancedImageUrl);
+    if (safeUrl !== null || patch.enhancedImageUrl === null) {
+      updateFields.enhancedImageUrl = safeUrl;
     }
-  } catch {
-    // Ignore cleanup errors
   }
+  const passthroughKeys = [
+    "enhancedBy",
+    "detectedType",
+    "isDocumentOrReceipt",
+    "merchant",
+    "date",
+    "billNo",
+    "currency",
+    "lineItems",
+    "subtotal",
+    "tax",
+    "total",
+    "detectedIssues",
+    "summary",
+    "qualityNotes",
+    "accuracy",
+    "processingTime",
+    "status",
+    "availability",
+    "pipelineType",
+    "extractedJson",
+  ] as const;
+
+  for (const key of passthroughKeys) {
+    if (patch[key] !== undefined) {
+      updateFields[key] = patch[key];
+    }
+  }
+
+  const updated = await RecordModel.findOneAndUpdate(
+    { id },
+    { $set: updateFields },
+    { new: true }
+  ).lean<Record<string, unknown> | null>();
+
+  return updated ? serializeRecord(updated) : null;
 }
 
-export function deleteRecordById(id: string): boolean {
-  const records = readAllRecords();
-  const target = records.find((r) => r.id === id);
-  if (!target) return false;
-
-  tryDeleteUploadedFile(target.originalImageUrl);
-  tryDeleteUploadedFile(target.enhancedImageUrl);
-  tryDeleteUploadedFile(target.audioUrl);
-
-  const remaining = records.filter((r) => r.id !== id);
-  writeAllRecords(remaining);
-  return true;
+export async function deleteRecordById(id: string): Promise<boolean> {
+  await connectToDatabase();
+  const result = await RecordModel.deleteOne({ id });
+  return (result.deletedCount ?? 0) > 0;
 }

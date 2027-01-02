@@ -25,11 +25,19 @@
   "audio": {
     "num_samples": 15,
     "raw_baseline": {
-      "corpus_wer": null
+      "corpus_wer": 0.3584,
+      "digit_normalized_wer": 0.2832,
+      "avg_confidence": 0.545
     },
     "preprocessed": {
-      "corpus_wer": null
+      "corpus_wer": 0.3757,
+      "digit_normalized_wer": 0.289,
+      "avg_confidence": 0.535,
+      "best_prop_decrease": 0.65,
+      "avg_snr_gain_db": 2.58
     },
-    "wer_reduction": null
+    "wer_reduction": -0.0173,
+    "digit_normalized_wer_reduction": -0.0058,
+    "notes": "Evaluated across all 15 clips (13 CHiME-1 .wav + 2 custom .m4a). Aggressive denoising raises estimated SNR (+2.58 dB at 0.65, +4.89 dB at 0.85) but slightly hurts Whisper base WER on short noisy commands, so raw vs. cleaned two-pass conflict detection is enabled by default."
   }
 }

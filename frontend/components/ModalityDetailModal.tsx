@@ -424,7 +424,7 @@ export function ModalityDetailModal({
                     Before vs. After Quality (%)
                   </h3>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Raw input vs. ScanAndSpeak cleaned output
+                    Raw input vs. NEXORA cleaned output
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">

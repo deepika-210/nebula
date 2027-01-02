@@ -1,0 +1,977 @@
+{
+  "generated_at": "2027-01-02T08:26:18.255368+00:00",
+  "total_samples": 45,
+  "total_fields": 215,
+  "correct_fields": 124,
+  "wrong_fields": 91,
+  "accuracy_pct": 57.67,
+  "largest_category": "Recognition",
+  "category_breakdown": [
+    {
+      "category": "Input quality",
+      "count": 23,
+      "pct_share": 25.3
+    },
+    {
+      "category": "Preprocessing damage",
+      "count": 1,
+      "pct_share": 1.1
+    },
+    {
+      "category": "Recognition",
+      "count": 38,
+      "pct_share": 41.8
+    },
+    {
+      "category": "Template/mapping",
+      "count": 2,
+      "pct_share": 2.2
+    },
+    {
+      "category": "Normalisation",
+      "count": 22,
+      "pct_share": 24.2
+    },
+    {
+      "category": "Missed by checks",
+      "count": 2,
+      "pct_share": 2.2
+    },
+    {
+      "category": "False alarm",
+      "count": 3,
+      "pct_share": 3.3
+    }
+  ],
+  "errors": [
+    {
+      "sample_id": "audio_20261219_115236_Trim1.m4a",
+      "file_name": "20261219_115236_Trim1_clean.wav",
+      "field_name": "transcript",
+      "expected_value": "not just written words true voice work is about range and performance every compelling nar...",
+      "predicted_value": "beyond just reading words true voice work is about range and performance every compelling ...",
+      "confidence": 0.836,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "bin",
+      "predicted_value": "been",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "white",
+      "predicted_value": "wider",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "at",
+      "predicted_value": "than",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "m",
+      "predicted_value": "it",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "eight",
+      "predicted_value": "suits",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_bwam8s.wav",
+      "file_name": "s2_bwam8s_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "soon",
+      "predicted_value": "<missing>",
+      "confidence": 0.414,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s2_lgas3p.wav",
+      "file_name": "s2_lgas3p_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "lay",
+      "predicted_value": "by",
+      "confidence": 0.559,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgas3p.wav",
+      "file_name": "s2_lgas3p_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "s",
+      "predicted_value": "s3",
+      "confidence": 0.559,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s2_lgas3p.wav",
+      "file_name": "s2_lgas3p_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "three",
+      "predicted_value": "please",
+      "confidence": 0.559,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s2_lgas3p.wav",
+      "file_name": "s2_lgas3p_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "please",
+      "predicted_value": "<missing>",
+      "confidence": 0.559,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg1n.wav",
+      "file_name": "s2_lgwg1n_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "lay",
+      "predicted_value": "like",
+      "confidence": 0.619,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg1n.wav",
+      "file_name": "s2_lgwg1n_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "g",
+      "predicted_value": "g1",
+      "confidence": 0.619,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s2_lgwg1n.wav",
+      "file_name": "s2_lgwg1n_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "one",
+      "predicted_value": "now",
+      "confidence": 0.619,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s2_lgwg1n.wav",
+      "file_name": "s2_lgwg1n_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "now",
+      "predicted_value": "<missing>",
+      "confidence": 0.619,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg4a.wav",
+      "file_name": "s2_lgwg4a_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "lay",
+      "predicted_value": "they",
+      "confidence": 0.503,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg4a.wav",
+      "file_name": "s2_lgwg4a_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "green",
+      "predicted_value": "cream",
+      "confidence": 0.503,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg4a.wav",
+      "file_name": "s2_lgwg4a_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "g",
+      "predicted_value": "jeep",
+      "confidence": 0.503,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s2_lgwg4a.wav",
+      "file_name": "s2_lgwg4a_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "four",
+      "predicted_value": "4",
+      "confidence": 0.503,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s3_briz6p.wav",
+      "file_name": "s3_briz6p_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "bin",
+      "predicted_value": "been",
+      "confidence": 0.641,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_briz6p.wav",
+      "file_name": "s3_briz6p_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "red",
+      "predicted_value": "read",
+      "confidence": 0.641,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_briz6p.wav",
+      "file_name": "s3_briz6p_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "z",
+      "predicted_value": "z6",
+      "confidence": 0.641,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s3_briz6p.wav",
+      "file_name": "s3_briz6p_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "six",
+      "predicted_value": "please",
+      "confidence": 0.641,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s3_briz6p.wav",
+      "file_name": "s3_briz6p_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "please",
+      "predicted_value": "<missing>",
+      "confidence": 0.641,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "bin",
+      "predicted_value": "that",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "white",
+      "predicted_value": "big",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "at",
+      "predicted_value": "white",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "m",
+      "predicted_value": "hat",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "seven",
+      "predicted_value": "in",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam7s.wav",
+      "file_name": "s3_bwam7s_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "soon",
+      "predicted_value": "the",
+      "confidence": 0.538,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam8p.wav",
+      "file_name": "s3_bwam8p_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "bin",
+      "predicted_value": "ben",
+      "confidence": 0.496,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s3_bwam8p.wav",
+      "file_name": "s3_bwam8p_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "m",
+      "predicted_value": "m8",
+      "confidence": 0.496,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s3_bwam8p.wav",
+      "file_name": "s3_bwam8p_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "eight",
+      "predicted_value": "please",
+      "confidence": 0.496,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s3_bwam8p.wav",
+      "file_name": "s3_bwam8p_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "please",
+      "predicted_value": "<missing>",
+      "confidence": 0.496,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "bin",
+      "predicted_value": "well",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "green",
+      "predicted_value": "see",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "by",
+      "predicted_value": "you",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "n",
+      "predicted_value": "in",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "eight",
+      "predicted_value": "the",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_bgbn8a.wav",
+      "file_name": "s4_bgbn8a_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "again",
+      "predicted_value": "next",
+      "confidence": 0.423,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbbq5n.wav",
+      "file_name": "s4_lbbq5n_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "lay",
+      "predicted_value": "live",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s4_lbbq5n.wav",
+      "file_name": "s4_lbbq5n_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "q",
+      "predicted_value": "q5",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s4_lbbq5n.wav",
+      "file_name": "s4_lbbq5n_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "five",
+      "predicted_value": "now",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s4_lbbq5n.wav",
+      "file_name": "s4_lbbq5n_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "now",
+      "predicted_value": "<missing>",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "lay",
+      "predicted_value": "what",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "blue",
+      "predicted_value": "do",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "in",
+      "predicted_value": "you",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "x",
+      "predicted_value": "want",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "one",
+      "predicted_value": "to",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s4_lbix1n.wav",
+      "file_name": "s4_lbix1n_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "now",
+      "predicted_value": "do",
+      "confidence": 0.391,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_pwax1p.wav",
+      "file_name": "s6_pwax1p_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "white",
+      "predicted_value": "wise",
+      "confidence": 0.461,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_pwax1p.wav",
+      "file_name": "s6_pwax1p_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "x",
+      "predicted_value": "x1",
+      "confidence": 0.461,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s6_pwax1p.wav",
+      "file_name": "s6_pwax1p_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "one",
+      "predicted_value": "please",
+      "confidence": 0.461,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s6_pwax1p.wav",
+      "file_name": "s6_pwax1p_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "please",
+      "predicted_value": "<missing>",
+      "confidence": 0.461,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_sbag3n.wav",
+      "file_name": "s6_sbag3n_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "set",
+      "predicted_value": "thats",
+      "confidence": 0.533,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_sbag3n.wav",
+      "file_name": "s6_sbag3n_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "at",
+      "predicted_value": "and",
+      "confidence": 0.533,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_sbag3n.wav",
+      "file_name": "s6_sbag3n_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "g",
+      "predicted_value": "g3",
+      "confidence": 0.533,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s6_sbag3n.wav",
+      "file_name": "s6_sbag3n_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "three",
+      "predicted_value": "now",
+      "confidence": 0.533,
+      "template_id": "audio_whisper_base",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "audio_s6_sbag3n.wav",
+      "file_name": "s6_sbag3n_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "now",
+      "predicted_value": "<missing>",
+      "confidence": 0.533,
+      "template_id": "audio_whisper_base",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_1",
+      "expected_value": "set",
+      "predicted_value": "subscribe",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_2",
+      "expected_value": "green",
+      "predicted_value": "for",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_3",
+      "expected_value": "with",
+      "predicted_value": "more",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_4",
+      "expected_value": "v",
+      "predicted_value": "videos",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_5",
+      "expected_value": "seven",
+      "predicted_value": "<missing>",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "audio_s6_sgwv7n.wav",
+      "file_name": "s6_sgwv7n_clean.wav",
+      "field_name": "token_6",
+      "expected_value": "now",
+      "predicted_value": "<missing>",
+      "confidence": 0.309,
+      "template_id": "audio_whisper_base",
+      "error_category": "Preprocessing damage"
+    },
+    {
+      "sample_id": "pdf_01_clean_fee_receipt.pdf",
+      "file_name": "01_clean_fee_receipt.pdf",
+      "field_name": "total",
+      "expected_value": "15500.00",
+      "predicted_value": "15,500.00",
+      "confidence": 1.0,
+      "template_id": "tpl_university_fee_receipt_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_02_clean_cloud_invoice.pdf",
+      "file_name": "02_clean_cloud_invoice.pdf",
+      "field_name": "subtotal",
+      "expected_value": "600.00",
+      "predicted_value": "$600.00",
+      "confidence": 0.926,
+      "template_id": "tpl_cloud_invoice_draft_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_02_clean_cloud_invoice.pdf",
+      "file_name": "02_clean_cloud_invoice.pdf",
+      "field_name": "total",
+      "expected_value": "660.00",
+      "predicted_value": "$660.00",
+      "confidence": 0.926,
+      "template_id": "tpl_cloud_invoice_draft_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_03_multipage_vendor_invoice.pdf",
+      "file_name": "03_multipage_vendor_invoice.pdf",
+      "field_name": "invoice_no",
+      "expected_value": "NS-2026-7720",
+      "predicted_value": "NS-2026-7720 (Continued)",
+      "confidence": 0.619,
+      "template_id": "none",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "pdf_03_multipage_vendor_invoice.pdf",
+      "file_name": "03_multipage_vendor_invoice.pdf",
+      "field_name": "total",
+      "expected_value": "3255.00",
+      "predicted_value": "<unmapped>",
+      "confidence": 0.619,
+      "template_id": "none",
+      "error_category": "Template/mapping"
+    },
+    {
+      "sample_id": "pdf_04_math_mismatch_fee_receipt.pdf",
+      "file_name": "04_math_mismatch_fee_receipt.pdf",
+      "field_name": "total",
+      "expected_value": "9500.00",
+      "predicted_value": "9,500.00",
+      "confidence": 0.8,
+      "template_id": "tpl_university_fee_receipt_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_04_math_mismatch_fee_receipt.pdf",
+      "file_name": "04_math_mismatch_fee_receipt.pdf",
+      "field_name": "validation_status",
+      "expected_value": "FAILED",
+      "predicted_value": "PASSED",
+      "confidence": 0.8,
+      "template_id": "tpl_university_fee_receipt_v1",
+      "error_category": "Missed by checks"
+    },
+    {
+      "sample_id": "pdf_05_missing_required_fields.pdf",
+      "file_name": "05_missing_required_fields.pdf",
+      "field_name": "total",
+      "expected_value": "10500.00",
+      "predicted_value": "10,500.00",
+      "confidence": 0.796,
+      "template_id": "tpl_university_fee_receipt_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_06_date_logic_conflict.pdf",
+      "file_name": "06_date_logic_conflict.pdf",
+      "field_name": "total",
+      "expected_value": "1100.00",
+      "predicted_value": "$1,100.00",
+      "confidence": 0.774,
+      "template_id": "tpl_cloud_invoice_draft_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_07_watermarked_draft_invoice.pdf",
+      "file_name": "07_watermarked_draft_invoice.pdf",
+      "field_name": "subtotal",
+      "expected_value": "3500.00",
+      "predicted_value": "$3,500.00",
+      "confidence": 0.779,
+      "template_id": "tpl_cloud_invoice_draft_v1",
+      "error_category": "Normalisation"
+    },
+    {
+      "sample_id": "pdf_07_watermarked_draft_invoice.pdf",
+      "file_name": "07_watermarked_draft_invoice.pdf",
+      "field_name": "total",
+      "expected_value": "3850.00",
+      "predicted_value": "$3,850.00 CONFIDENTIAL DRAFT",
+      "confidence": 0.779,
+      "template_id": "tpl_cloud_invoice_draft_v1",
+      "error_category": "Recognition"
+    },
+    {
+      "sample_id": "pdf_08_blurry_scanned_invoice.pdf",
+      "file_name": "08_blurry_scanned_invoice.pdf",
+      "field_name": "invoice_no",
+      "expected_value": "SCN-2026-0881",
+      "predicted_value": "<no text layer>",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_08_blurry_scanned_invoice.pdf",
+      "file_name": "08_blurry_scanned_invoice.pdf",
+      "field_name": "total",
+      "expected_value": "13747.00",
+      "predicted_value": "<no text layer>",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_08_blurry_scanned_invoice.pdf",
+      "file_name": "08_blurry_scanned_invoice.pdf",
+      "field_name": "validation_status",
+      "expected_value": "PASSED",
+      "predicted_value": "SKIPPED_NO_TEXT",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_09_shadowed_low_light_receipt.pdf",
+      "file_name": "09_shadowed_low_light_receipt.pdf",
+      "field_name": "receipt_no",
+      "expected_value": "CM-44910",
+      "predicted_value": "<no text layer>",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_09_shadowed_low_light_receipt.pdf",
+      "file_name": "09_shadowed_low_light_receipt.pdf",
+      "field_name": "total",
+      "expected_value": "2625.00",
+      "predicted_value": "<no text layer>",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_09_shadowed_low_light_receipt.pdf",
+      "file_name": "09_shadowed_low_light_receipt.pdf",
+      "field_name": "validation_status",
+      "expected_value": "PASSED",
+      "predicted_value": "SKIPPED_NO_TEXT",
+      "confidence": 0.0,
+      "template_id": "none",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "pdf_10_multipage_tax_mismatch.pdf",
+      "file_name": "10_multipage_tax_mismatch.pdf",
+      "field_name": "total",
+      "expected_value": "6120.00",
+      "predicted_value": "<unmapped>",
+      "confidence": 0.707,
+      "template_id": "none",
+      "error_category": "Template/mapping"
+    },
+    {
+      "sample_id": "pdf_10_multipage_tax_mismatch.pdf",
+      "file_name": "10_multipage_tax_mismatch.pdf",
+      "field_name": "validation_status",
+      "expected_value": "FAILED",
+      "predicted_value": "PASSED",
+      "confidence": 0.707,
+      "template_id": "none",
+      "error_category": "Missed by checks"
+    },
+    {
+      "sample_id": "receipt_receipt_01.jpg",
+      "file_name": "receipt_01.jpg",
+      "field_name": "math_check_subtotal_plus_tax",
+      "expected_value": "total=60000.00",
+      "predicted_value": "sub+tax=65455.00",
+      "confidence": 0.9,
+      "template_id": "cord_receipt_v2",
+      "error_category": "False alarm"
+    },
+    {
+      "sample_id": "receipt_receipt_02.jpg",
+      "file_name": "receipt_02.jpg",
+      "field_name": "image_quality",
+      "expected_value": "clear (>=50 sharp, >=75 bright)",
+      "predicted_value": "sharpness=18.3",
+      "confidence": 0.061,
+      "template_id": "cord_receipt_v2",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "receipt_receipt_04.jpg",
+      "file_name": "receipt_04.jpg",
+      "field_name": "image_quality",
+      "expected_value": "clear (>=50 sharp, >=75 bright)",
+      "predicted_value": "brightness=73.6",
+      "confidence": 0.876,
+      "template_id": "cord_receipt_v2",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "receipt_receipt_05.jpg",
+      "file_name": "receipt_05.jpg",
+      "field_name": "math_check_subtotal_plus_tax",
+      "expected_value": "total=174600.00",
+      "predicted_value": "sub+tax=194000.00",
+      "confidence": 0.9,
+      "template_id": "cord_receipt_v2",
+      "error_category": "False alarm"
+    },
+    {
+      "sample_id": "receipt_receipt_06.jpg",
+      "file_name": "receipt_06.jpg",
+      "field_name": "image_quality",
+      "expected_value": "clear (>=50 sharp, >=75 bright)",
+      "predicted_value": "sharpness=46.2",
+      "confidence": 0.154,
+      "template_id": "cord_receipt_v2",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "receipt_receipt_15.jpg",
+      "file_name": "receipt_15.jpg",
+      "field_name": "image_quality",
+      "expected_value": "clear (>=50 sharp, >=75 bright)",
+      "predicted_value": "sharpness=36.8",
+      "confidence": 0.123,
+      "template_id": "cord_receipt_v2",
+      "error_category": "Input quality"
+    },
+    {
+      "sample_id": "receipt_receipt_15.jpg",
+      "file_name": "receipt_15.jpg",
+      "field_name": "math_check_subtotal_plus_tax",
+      "expected_value": "total=281435.00",
+      "predicted_value": "sub+tax=263585.00",
+      "confidence": 0.9,
+      "template_id": "cord_receipt_v2",
+      "error_category": "False alarm"
+    }
+  ],
+  "elapsed_ms": 207.93,
+  "avg_latency_ms": 4.62,
+  "track_summary": {
+    "audio": {
+      "samples": 15,
+      "correct": 15,
+      "total": 80
+    },
+    "pdfs": {
+      "samples": 10,
+      "correct": 38,
+      "total": 57
+    },
+    "receipts": {
+      "samples": 20,
+      "correct": 71,
+      "total": 78
+    }
+  }
+}

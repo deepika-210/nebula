@@ -42,37 +42,54 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
 
   const hasSavedAiOrScan =
     Boolean(record.enhancedImageUrl) &&
-    (record.enhancedBy === "nano_banana" || record.enhancedBy === "opencv_scan");
+    (record.enhancedBy === "nano_banana" ||
+      record.enhancedBy === "opencv_scan" ||
+      record.enhancedBy === "canvas");
 
   const [scannedResult, setScannedResult] = useState<{
     source: string;
     dataUrl: string;
     method: "opencv_scan" | "canvas";
   } | null>(null);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [isScanning, setIsScanning] = useState(
+    () => Boolean(record.originalImageUrl) && !hasSavedAiOrScan
+  );
   const [dataView, setDataView] = useState<"structured" | "json">("structured");
   const [copied, setCopied] = useState(false);
 
   const sourceUrl = record.originalImageUrl;
 
-  // Automatically run free client-side OpenCV.js document scanner (with canvas fallback)
-  // when no Nano Banana or previously saved OpenCV scan exists.
+  // Automatically run fast non-blocking client-side canvas enhancement
+  // with a strict 1800ms Promise.race timeout and unconditional finally clear.
   useEffect(() => {
-    if (!sourceUrl || hasSavedAiOrScan) return;
+    if (!sourceUrl || hasSavedAiOrScan) {
+      return;
+    }
     let cancelled = false;
+    let timeoutId: number | undefined;
 
-    scanDocumentImage(sourceUrl)
-      .then((res) => {
+    const runScan = async () => {
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(() => {
+            reject(new Error("Receipt scan exceeded 1800ms timeout"));
+          }, 1800);
+        });
+
+        const res = await Promise.race([
+          scanDocumentImage(sourceUrl),
+          timeoutPromise,
+        ]);
+
         if (cancelled) return;
         setScannedResult({
           source: sourceUrl,
           dataUrl: res.dataUrl,
           method: res.method,
         });
-        setFailedSource(null);
 
-        // Silently persist the scanned output to local DB so refresh is instant
-        if (!persistedScanRef.current) {
+        // Silently persist enhanced output to MongoDB when it differs from raw source
+        if (!persistedScanRef.current && res.dataUrl !== sourceUrl) {
           persistedScanRef.current = true;
           void fetch(`/api/records/${encodeURIComponent(record.id)}`, {
             method: "PATCH",
@@ -83,13 +100,28 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
             }),
           }).catch(() => {});
         }
-      })
-      .catch(() => {
-        if (!cancelled) setFailedSource(sourceUrl);
-      });
+      } catch {
+        if (!cancelled) {
+          // Graceful immediate fallback to original image — never hang spinner
+          setScannedResult({
+            source: sourceUrl,
+            dataUrl: sourceUrl,
+            method: "canvas",
+          });
+        }
+      } finally {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+        if (!cancelled) {
+          setIsScanning(false);
+        }
+      }
+    };
+
+    void runScan();
 
     return () => {
       cancelled = true;
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
   }, [sourceUrl, hasSavedAiOrScan, record.id]);
 
@@ -98,12 +130,6 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     : scannedResult?.source === sourceUrl
       ? scannedResult.dataUrl
       : null;
-
-  const isScanning =
-    !hasSavedAiOrScan &&
-    Boolean(sourceUrl) &&
-    !activeEnhancedUrl &&
-    failedSource !== sourceUrl;
 
   const isNanoBanana =
     record.enhancedBy === "nano_banana" && Boolean(record.enhancedImageUrl);
@@ -149,7 +175,8 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     const suffix = isNanoBanana ? "ai_restored" : "auto_scanned";
     const link = document.createElement("a");
     link.href = downloadUrl;
-    link.download = `${baseName}_${suffix}.png`;
+    const ext = downloadUrl.startsWith("data:image/jpeg") ? "jpg" : "png";
+    link.download = `${baseName}_${suffix}.${ext}`;
     link.click();
   };
 
@@ -159,6 +186,70 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
     hasMathCheck &&
     Math.abs((record.subtotal ?? 0) + (record.tax ?? 0) - (record.total ?? 0)) <=
       0.06;
+
+  // Build dynamic summary/payment/metadata fields strictly from actually present values
+  const dynamicSummaryFields: Array<{ label: string; value: string }> = (() => {
+    const out: Array<{ label: string; value: string }> = [];
+    const seen = new Set<string>();
+    const add = (rawLabel: unknown, rawValue: unknown) => {
+      const label = typeof rawLabel === "string" ? rawLabel.trim() : "";
+      let value = "";
+      if (typeof rawValue === "string") {
+        value = rawValue.trim();
+      } else if (typeof rawValue === "number" && Number.isFinite(rawValue)) {
+        value = String(rawValue);
+      }
+      if (!label || !value) return;
+      const lower = value.toLowerCase();
+      if (
+        lower === "null" ||
+        lower === "none" ||
+        lower === "n/a" ||
+        value === "—" ||
+        value === "-"
+      ) {
+        return;
+      }
+      const key = label.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ label, value });
+    };
+
+    const rawSummaryFields = record.extractedJson?.summary_fields;
+    if (Array.isArray(rawSummaryFields)) {
+      for (const entry of rawSummaryFields) {
+        const obj = (entry ?? {}) as Record<string, unknown>;
+        add(obj.label, obj.value);
+      }
+    } else if (rawSummaryFields && typeof rawSummaryFields === "object") {
+      for (const [k, v] of Object.entries(
+        rawSummaryFields as Record<string, unknown>
+      )) {
+        add(k, v);
+      }
+    }
+
+    // Fallback for older records without summary_fields: include ONLY non-null fields
+    if (out.length === 0) {
+      if (record.subtotal !== null) {
+        add("Subtotal", formatMoney(record.subtotal, record.currency));
+      }
+      if (record.tax !== null) {
+        add("Tax", formatMoney(record.tax, record.currency));
+      }
+      if (record.total !== null) {
+        add("Total", formatMoney(record.total, record.currency));
+      }
+    }
+
+    return out;
+  })();
+
+  const isTotalLikeLabel = (label: string) =>
+    /^(total|total sales|grand total|amount due|net total|balance due)$/i.test(
+      label.trim()
+    );
 
   return (
     <div className="space-y-6">
@@ -231,7 +322,7 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
               isScanning ? (
                 <div className="flex flex-col items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                   <Loader2 className="h-6 w-6 animate-spin text-emerald-600 dark:text-emerald-400" />
-                  <span>Detecting corners &amp; flattening scan...</span>
+                  <span>Enhancing &amp; sharpening scan...</span>
                 </div>
               ) : (
                 <div className="flex max-h-[350px] w-full items-center justify-center overflow-hidden rounded-xl border border-emerald-200/80 bg-white p-2 shadow-md dark:border-emerald-500/30 dark:bg-slate-900">
@@ -472,32 +563,46 @@ export function CompareImageTab({ record }: { record: DbRecord }) {
                 </div>
 
                 <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/50">
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Subtotal
-                      </p>
-                      <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
-                        {formatMoney(record.subtotal, record.currency)}
-                      </p>
+                  {dynamicSummaryFields.length > 0 ? (
+                    <div
+                      className={`grid gap-3 ${
+                        dynamicSummaryFields.length === 1
+                          ? "grid-cols-1"
+                          : "grid-cols-2"
+                      }`}
+                    >
+                      {dynamicSummaryFields.map((field) => {
+                        const emphasize = isTotalLikeLabel(field.label);
+                        return (
+                          <div
+                            key={field.label}
+                            className={`rounded-lg border px-3 py-2.5 ${
+                              emphasize
+                                ? "border-blue-200 bg-blue-50/70 dark:border-blue-500/30 dark:bg-blue-500/10"
+                                : "border-slate-200/80 bg-white/90 dark:border-slate-700/80 dark:bg-slate-900/60"
+                            }`}
+                          >
+                            <p className="truncate text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                              {field.label}
+                            </p>
+                            <p
+                              className={`mt-0.5 break-words text-sm ${
+                                emphasize
+                                  ? "font-extrabold text-blue-600 dark:text-blue-400"
+                                  : "font-bold text-slate-900 dark:text-white"
+                              }`}
+                            >
+                              {field.value}
+                            </p>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Tax
-                      </p>
-                      <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
-                        {formatMoney(record.tax, record.currency)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Total
-                      </p>
-                      <p className="mt-1 text-sm font-extrabold text-blue-600 dark:text-blue-400">
-                        {formatMoney(record.total, record.currency)}
-                      </p>
-                    </div>
-                  </div>
+                  ) : (
+                    <p className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                      No summary or payment fields were detected on this receipt.
+                    </p>
+                  )}
 
                   {hasMathCheck && (
                     <div

@@ -21,11 +21,11 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ScanAndSpeak — Clear Document & Audio AI",
+  title: "NEXORA — Turn Any Input into Intelligence",
   description:
-    "Turn crumpled receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
+    "Turn Any Input into Intelligence. Turn crumpled receipts, scanned documents, and noisy voice recordings into clear, structured, verified data.",
   icons: {
-    icon: "/logo.png",
+    icon: "/icon.png",
   },
 };
 
@@ -54,10 +54,28 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-full font-sans antialiased">
+      <body className="relative min-h-full font-sans antialiased">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        >
+          <video
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-hidden="true"
+            className="bg-nexora-video h-full w-full object-cover opacity-80"
+          >
+            <source src="/bg-nexora.mp4" type="video/mp4" />
+          </video>
+          <div className="absolute inset-0 bg-white/25 dark:bg-slate-950/35" />
+        </div>
         <AuthSessionProvider>
           <IroAssistantProvider>
-            <AppShell>{children}</AppShell>
+            <div className="relative z-10 min-h-screen">
+              <AppShell>{children}</AppShell>
+            </div>
             <IroAssistant />
           </IroAssistantProvider>
         </AuthSessionProvider>

@@ -14,6 +14,92 @@ export interface CompressedUploadImage {
   height: number;
 }
 
+function normalizeImageDataUrl(src: string): string {
+  // Browsers decode image/jfif and image/pjpeg identically to image/jpeg when normalized
+  return src
+    .replace(/^data:image\/jfif(?=;|,)/i, "data:image/jpeg")
+    .replace(/^data:image\/pjpeg(?=;|,)/i, "data:image/jpeg");
+}
+
+interface DecodedImage {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  close: () => void;
+}
+
+/**
+ * Decodes .jfif, .jpg, .jpeg, .png, and .webp reliably via createImageBitmap
+ * with an HTMLImageElement fallback. Frees ImageBitmap memory in close().
+ */
+async function decodeImageSource(rawSrc: string): Promise<DecodedImage> {
+  const src = normalizeImageDataUrl(rawSrc);
+
+  if (typeof window !== "undefined" && typeof window.createImageBitmap === "function") {
+    try {
+      let blob: Blob | null = null;
+      if (src.startsWith("data:") || src.startsWith("blob:")) {
+        const res = await fetch(src);
+        if (res.ok) blob = await res.blob();
+      }
+      if (blob) {
+        const mime =
+          blob.type === "image/jfif" || blob.type === "image/pjpeg" || !blob.type
+            ? "image/jpeg"
+            : blob.type;
+        const normalizedBlob = blob.type === mime ? blob : new Blob([blob], { type: mime });
+        const bitmap = await window.createImageBitmap(normalizedBlob);
+        return {
+          source: bitmap,
+          width: Math.max(1, bitmap.width),
+          height: Math.max(1, bitmap.height),
+          close: () => bitmap.close(),
+        };
+      }
+    } catch {
+      // Fall through cleanly to HTMLImageElement
+    }
+  }
+
+  const img = await loadImage(src);
+  return {
+    source: img,
+    width: Math.max(1, img.naturalWidth || 1),
+    height: Math.max(1, img.naturalHeight || 1),
+    close: () => {},
+  };
+}
+
+/**
+ * Lightweight instant HTML5 <canvas> enhancement fallback (max 1000px).
+ * Uses native canvas filters so blurry/crumpled/.jfif receipts never block the main thread.
+ */
+export async function fastCanvasEnhance(rawSrc: string): Promise<string> {
+  const decoded = await decodeImageSource(rawSrc);
+  try {
+    const maxDim = 1000;
+    const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    if ("filter" in ctx) {
+      ctx.filter = "contrast(1.2) brightness(1.06) saturate(0.9)";
+    }
+    ctx.drawImage(decoded.source, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  } finally {
+    decoded.close();
+  }
+}
+
 /**
  * Compresses and resizes an uploaded image client-side so the longest edge
  * is at most `maxEdge` px (default 1280px) at JPEG quality `quality` (0.80).
@@ -24,15 +110,21 @@ export async function compressImageForUpload(
   maxEdge = 1280,
   quality = 0.8
 ): Promise<CompressedUploadImage> {
-  const objectUrl = URL.createObjectURL(file);
+  const isJfif =
+    file.name.toLowerCase().endsWith(".jfif") ||
+    file.type === "image/jfif" ||
+    file.type === "image/pjpeg";
+  const normalizedFile = isJfif ? new File([file], file.name, { type: "image/jpeg" }) : file;
+  const objectUrl = URL.createObjectURL(normalizedFile);
+  let decoded: DecodedImage | null = null;
   try {
-    const img = await loadImage(objectUrl);
+    decoded = await decodeImageSource(objectUrl);
     const scale = Math.min(
       1,
-      maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1)
+      maxEdge / Math.max(decoded.width, decoded.height)
     );
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const width = Math.max(1, Math.round(decoded.width * scale));
+    const height = Math.max(1, Math.round(decoded.height * scale));
 
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -45,7 +137,7 @@ export async function compressImageForUpload(
     // Fill white behind transparent PNGs before encoding as JPEG
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.drawImage(decoded.source, 0, 0, width, height);
 
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64Len = dataUrl.split(",")[1]?.length ?? 0;
@@ -59,6 +151,7 @@ export async function compressImageForUpload(
       height,
     };
   } finally {
+    decoded?.close();
     URL.revokeObjectURL(objectUrl);
   }
 }
@@ -100,25 +193,34 @@ const STRENGTH_PARAMS: Record<
   },
 };
 
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
 /**
  * Gentle, non-destructive HTML5 <canvas> image enhancement pipeline.
  * Avoids harsh binary black-and-white thresholding so thin text strokes
  * and photo details remain crisp, natural, and intact.
+ * Uses a 256-entry tone LUT and yields to the main thread so the UI
+ * stays responsive on desktop and mobile devices.
  */
 export async function enhanceReceiptImage(
   dataUrl: string,
   options: EnhanceOptions = { mode: "bw", strength: "auto" }
 ): Promise<string> {
-  const img = await loadImage(dataUrl);
+  const decoded = await decodeImageSource(dataUrl);
   const params = STRENGTH_PARAMS[options.strength];
 
-  const maxDim = 1600;
+  try {
+  const maxDim = 1000;
   const scale = Math.min(
     1,
-    maxDim / Math.max(img.naturalWidth, img.naturalHeight)
+    maxDim / Math.max(decoded.width, decoded.height)
   );
-  const width = Math.max(1, Math.round(img.naturalWidth * scale));
-  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const width = Math.max(1, Math.round(decoded.width * scale));
+  const height = Math.max(1, Math.round(decoded.height * scale));
 
   // 1. Draw source image onto working canvas
   const srcCanvas = document.createElement("canvas");
@@ -128,7 +230,9 @@ export async function enhanceReceiptImage(
   if (!srcCtx) {
     throw new Error("Canvas 2D context unavailable");
   }
-  srcCtx.drawImage(img, 0, 0, width, height);
+  srcCtx.fillStyle = "#ffffff";
+  srcCtx.fillRect(0, 0, width, height);
+  srcCtx.drawImage(decoded.source, 0, 0, width, height);
   const srcImage = srcCtx.getImageData(0, 0, width, height);
   const src = srcImage.data;
 
@@ -139,9 +243,11 @@ export async function enhanceReceiptImage(
     lum[p] = 0.2126 * src[i] + 0.7152 * src[i + 1] + 0.0722 * src[i + 2];
   }
 
+  await yieldToMain();
+
   // 2. Smooth low-frequency illumination map for gentle shadow normalization
   const bgData = buildIlluminationMap(lum, width, height);
-  const normLum = new Float32Array(pixelCount);
+  const normLum = new Uint8Array(pixelCount);
 
   // Build histogram for percentile-based gentle contrast stretch
   const hist = new Uint32Array(256);
@@ -155,8 +261,9 @@ export async function enhanceReceiptImage(
       const flat = clampFloat((val / localBg) * 238, 0, 255);
       adjusted = val * (1 - params.bgBlend) + flat * params.bgBlend;
     }
-    normLum[p] = adjusted;
-    hist[clampByte(adjusted)]++;
+    const b = clampByte(adjusted);
+    normLum[p] = b;
+    hist[b]++;
   }
 
   // Compute low/high percentile anchors
@@ -185,58 +292,82 @@ export async function enhanceReceiptImage(
 
   const range = Math.max(40, highVal - lowVal);
 
-  // Apply gentle percentile stretch + gamma + centered contrast boost
-  const toned = new Float32Array(pixelCount);
-  for (let p = 0; p < pixelCount; p++) {
-    const stretched = clampFloat(((normLum[p] - lowVal) / range) * 255, 0, 255);
+  // Precompute 256-entry tone LUT (avoids millions of Math.pow calls)
+  const toneLut = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const stretched = clampFloat(((i - lowVal) / range) * 255, 0, 255);
     const gammaCorrected = 255 * Math.pow(stretched / 255, params.gamma);
     const boosted = (gammaCorrected - 128) * params.contrastBoost + 128;
-    toned[p] = clampFloat(boosted, 0, 255);
+    toneLut[i] = clampFloat(boosted, 0, 255);
   }
+
+  // Apply LUT
+  const toned = new Float32Array(pixelCount);
+  for (let p = 0; p < pixelCount; p++) {
+    toned[p] = toneLut[normLum[p]];
+  }
+
+  await yieldToMain();
 
   // 3. Mild 3x3 unsharp-mask sharpening on luminance channel
-  const sharpened = new Float32Array(pixelCount);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const p = y * width + x;
-      if (x === 0 || x === width - 1 || y === 0 || y === height - 1) {
-        sharpened[p] = toned[p];
-        continue;
-      }
-      const neighbors =
-        (toned[p - 1] + toned[p + 1] + toned[p - width] + toned[p + width]) *
-        0.25;
-      const detail = toned[p] - neighbors;
-      sharpened[p] = clampFloat(toned[p] + detail * params.sharpen, 0, 255);
-    }
-  }
-
-  // 4. Write output in Document B&W (soft grayscale) OR Color mode
   const outImage = srcCtx.createImageData(width, height);
   const out = outImage.data;
+  const sharpen = params.sharpen;
 
   if (options.mode === "bw") {
-    for (let i = 0, p = 0; p < pixelCount; i += 4, p++) {
-      const v = clampByte(sharpened[p]);
-      out[i] = v;
-      out[i + 1] = v;
-      out[i + 2] = v;
-      out[i + 3] = 255;
+    for (let y = 0; y < height; y++) {
+      const isBorderY = y === 0 || y === height - 1;
+      const rowOffset = y * width;
+      for (let x = 0; x < width; x++) {
+        const p = rowOffset + x;
+        const center = toned[p];
+        let enhanced = center;
+        if (!isBorderY && x > 0 && x < width - 1) {
+          const neighbors =
+            (toned[p - 1] + toned[p + 1] + toned[p - width] + toned[p + width]) *
+            0.25;
+          enhanced = clampFloat(center + (center - neighbors) * sharpen, 0, 255);
+        }
+        const v = clampByte(enhanced);
+        const i = p * 4;
+        out[i] = v;
+        out[i + 1] = v;
+        out[i + 2] = v;
+        out[i + 3] = 255;
+      }
     }
   } else {
     // Preserve natural color balance while transferring enhanced luminance
-    for (let i = 0, p = 0; p < pixelCount; i += 4, p++) {
-      const origL = Math.max(8, lum[p]);
-      const ratio = clampFloat(sharpened[p] / origL, 0.45, 2.2);
-      out[i] = clampByte(src[i] * ratio);
-      out[i + 1] = clampByte(src[i + 1] * ratio);
-      out[i + 2] = clampByte(src[i + 2] * ratio);
-      out[i + 3] = 255;
+    for (let y = 0; y < height; y++) {
+      const isBorderY = y === 0 || y === height - 1;
+      const rowOffset = y * width;
+      for (let x = 0; x < width; x++) {
+        const p = rowOffset + x;
+        const center = toned[p];
+        let enhanced = center;
+        if (!isBorderY && x > 0 && x < width - 1) {
+          const neighbors =
+            (toned[p - 1] + toned[p + 1] + toned[p - width] + toned[p + width]) *
+            0.25;
+          enhanced = clampFloat(center + (center - neighbors) * sharpen, 0, 255);
+        }
+        const origL = Math.max(8, lum[p]);
+        const ratio = clampFloat(enhanced / origL, 0.45, 2.2);
+        const i = p * 4;
+        out[i] = clampByte(src[i] * ratio);
+        out[i + 1] = clampByte(src[i + 1] * ratio);
+        out[i + 2] = clampByte(src[i + 2] * ratio);
+        out[i + 3] = 255;
+      }
     }
   }
 
   srcCtx.putImageData(outImage, 0, 0);
-  return srcCanvas.toDataURL("image/png");
+  // JPEG 0.9 is ~6x smaller than lossless PNG, keeping DB saves fast and reliable
+  return srcCanvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    decoded.close();
+  }
 }
 
 function buildIlluminationMap(
@@ -299,7 +430,16 @@ function clampByte(n: number): number {
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    // Avoid setting crossOrigin on data:/blob: URLs which breaks some .jfif decodes
+    if (/^https?:\/\//i.test(src) && typeof window !== "undefined") {
+      try {
+        if (new URL(src).origin !== window.location.origin) {
+          img.crossOrigin = "anonymous";
+        }
+      } catch {
+        // Ignore URL parse error
+      }
+    }
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
     img.src = src;
