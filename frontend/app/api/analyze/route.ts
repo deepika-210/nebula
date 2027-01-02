@@ -73,6 +73,65 @@ function toNullableString(val: unknown): string | null {
   return null;
 }
 
+function buildDeterministicSummary(params: {
+  isDoc: boolean;
+  detectedType: DetectedType;
+  merchant: string | null;
+  date: string | null;
+  currency: string | null;
+  total: number | null;
+  lineItemCount: number;
+  fallbackSummary: string | null;
+}): string {
+  if (!params.isDoc) {
+    return (
+      params.fallbackSummary ??
+      `Non-document image detected (${params.detectedType.replace(/_/g, " ")}).`
+    );
+  }
+
+  const hasAnyData =
+    Boolean(params.merchant) ||
+    params.lineItemCount > 0 ||
+    params.total !== null ||
+    Boolean(params.date);
+
+  if (!hasAnyData) {
+    return (
+      params.fallbackSummary ??
+      "No readable text found — the file appears to be empty, corrupted, or unreadable."
+    );
+  }
+
+  const typeLabel =
+    params.detectedType === "receipt"
+      ? "Receipt"
+      : params.detectedType === "invoice"
+        ? "Invoice"
+        : "Document";
+
+  const parts: string[] = [
+    params.merchant ? `${typeLabel} from ${params.merchant}` : typeLabel,
+  ];
+  if (params.date) {
+    parts.push(`dated ${params.date}`);
+  }
+  if (params.lineItemCount > 0) {
+    parts.push(
+      `with ${params.lineItemCount} item${params.lineItemCount === 1 ? "" : "s"}`
+    );
+  }
+  if (params.total !== null) {
+    const amount = Number.isInteger(params.total)
+      ? params.total.toString()
+      : params.total.toFixed(2);
+    const prefix = params.currency ? `${params.currency} ` : "";
+    parts.push(`totaling ${prefix}${amount}`);
+  }
+
+  return `${parts.join(" ")}.`;
+}
+
 function buildStrictPrompt(fileName: string): string {
   return `You are a precision OCR & document intelligence engine. Carefully read every visible character in the provided image (${fileName}) and return ONLY a single valid JSON object matching this exact schema (no markdown, no commentary):
 
@@ -92,7 +151,6 @@ function buildStrictPrompt(fileName: string): string {
   "total": number | null,
   "detectedIssues": string[],
   "qualityNotes": string,
-  "summary": string,
   "accuracy": number
 }
 
@@ -107,10 +165,8 @@ STRICT ACTUAL-TEXT RULES:
    - Extract numeric "subtotal", "tax", and "total" values exactly as printed (null if absent). Check internally whether subtotal + tax equals total; note any mismatch or unreadable digit in "detectedIssues".
    - Set realistic integer "confidence" scores (0-100) per item and overall "accuracy" (0-100) based on actual legibility.
    - "currency" should be the visible symbol or ISO code (e.g., "USD", "INR", "EUR", "$", "₹") or null.
-   - "summary": 1-2 crisp factual sentences describing the actual document.
 3. If isDocumentOrReceipt is false:
    - MUST return: "merchant": null, "date": null, "time": null, "billNo": null, "currency": null, "lineItems": [], "subtotal": null, "tax": null, "total": null.
-   - "summary": accurately describe what is actually in the image.
    - "qualityNotes": note lighting, focus/blur, sharpness, and framing.
    - "detectedIssues": list visual observations (e.g., "Not a receipt/document", "Low lighting").
    - "accuracy": classification confidence (0-100).`;
@@ -349,20 +405,17 @@ export async function POST(request: Request) {
       );
     }
 
-    const noReadableDocText =
-      isDoc &&
-      lineItems.length === 0 &&
-      !toNullableString(parsed.merchant) &&
-      total === null;
+    const merchant = isDoc ? toNullableString(parsed.merchant) : null;
+    const currency = isDoc ? toNullableString(parsed.currency) : null;
 
     const result: GeminiAnalysisResult = {
       isDocumentOrReceipt: isDoc,
       detectedType,
-      merchant: isDoc ? toNullableString(parsed.merchant) : null,
+      merchant,
       date: combinedDate,
       time: timePart,
       billNo: isDoc ? toNullableString(parsed.billNo) : null,
-      currency: isDoc ? toNullableString(parsed.currency) : null,
+      currency,
       lineItems,
       subtotal,
       tax,
@@ -372,13 +425,16 @@ export async function POST(request: Request) {
       qualityNotes:
         toNullableString(parsed.qualityNotes) ??
         "Image analyzed.",
-      summary:
-        toNullableString(parsed.summary) ??
-        (noReadableDocText
-          ? "No readable text found — the file appears to be empty, corrupted, or unreadable."
-          : isDoc
-            ? "Document analyzed."
-            : "Non-document image analyzed."),
+      summary: buildDeterministicSummary({
+        isDoc,
+        detectedType,
+        merchant,
+        date: combinedDate,
+        currency,
+        total,
+        lineItemCount: lineItems.length,
+        fallbackSummary: toNullableString(parsed.summary),
+      }),
       accuracy: Math.max(
         0,
         Math.min(100, Math.round(toNullableNumber(parsed.accuracy) ?? 0))
