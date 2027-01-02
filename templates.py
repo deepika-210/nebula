@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -35,9 +36,42 @@ DEFAULT_OLLAMA_TAGS_URL = os.getenv(
 )
 DEFAULT_OLLAMA_VERSION_URL = f"{DEFAULT_OLLAMA_HOST}/api/version"
 DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2")
+DEFAULT_OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "24h")
 DEFAULT_GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 DEFAULT_MATCH_THRESHOLD = 0.72
 DEFAULT_LABEL_VERIFY_THRESHOLD = 0.78
+OLLAMA_HEALTH_CACHE_TTL_SECONDS = 45.0
+OLLAMA_HEALTH_TIMEOUT_SECONDS = 1.5
+
+_OLLAMA_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
+
+OLLAMA_FORMAT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "template_id": {"type": "string"},
+        "headings": {"type": "array", "items": {"type": "string"}},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "field_rules": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "field": {"type": "string"},
+                    "source_label": {"type": "string"},
+                    "type": {"type": "string", "enum": ["string", "number", "date"]},
+                },
+                "required": ["field", "source_label", "type"],
+            },
+        },
+    },
+    "required": ["headings", "labels", "field_rules"],
+}
+
+_TOTAL_LINE_RE = re.compile(
+    r"(?:\b(?:total|subtotal|sub-total|grand\s+total|tax|gst|vat|amount\s+due|"
+    r"balance|net\s+pay|paid)\b|[$€£₹]\s*\d|\b\d{1,3}(?:,\d{3})*(?:\.\d{2})\b)",
+    re.IGNORECASE,
+)
 
 OLLAMA_OFFLINE_MSG = (
     "Ollama is not running — skipping draft generation; "
@@ -231,6 +265,8 @@ def match_template(
 
     for tpl in templates:
         status = str(tpl.get("status") or "").upper()
+        if status == "PENDING_TEMPLATE":
+            continue
         if status == "DRAFT" and not include_drafts:
             continue
         score = _similarity_score(
@@ -397,46 +433,73 @@ def verify_template_rules(
     }
 
 
+def clear_ollama_health_cache() -> None:
+    """Clear the in-memory Ollama availability cache (useful in tests)."""
+    _OLLAMA_HEALTH_CACHE.clear()
+
+
+def trim_text_for_llm(raw_text: str, *, header_lines: int = 60, max_chars: int = 4000) -> str:
+    """Trim OCR text to header + key-value/total candidate lines for fast LLM drafts."""
+    lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    for idx, line in enumerate(lines):
+        if idx < header_lines or ":" in line or _TOTAL_LINE_RE.search(line):
+            key = line.lower()
+            if key not in seen:
+                seen.add(key)
+                selected.append(line)
+
+    trimmed = "\n".join(selected)
+    return trimmed[:max_chars]
+
+
 def check_ollama_version(
     ollama_host: str = DEFAULT_OLLAMA_HOST,
-    timeout: float = 5.0,
+    timeout: float = OLLAMA_HEALTH_TIMEOUT_SECONDS,
+    *,
+    use_cache: bool = True,
+    ttl_seconds: float = OLLAMA_HEALTH_CACHE_TTL_SECONDS,
 ) -> bool:
-    """Fast connectivity check against ``${OLLAMA_HOST}/api/version``."""
-    version_url = f"{ollama_host.rstrip('/')}/api/version"
+    """Cached connectivity check against ``${OLLAMA_HOST}/api/version``.
+
+    Caches availability in memory for ``45`` seconds so repeated uploads do
+    not stall waiting on connection timeouts when Ollama is offline.
+    """
+    host = ollama_host.rstrip("/")
+    now = time.monotonic()
+    if use_cache and host in _OLLAMA_HEALTH_CACHE:
+        cached_at, cached_ok = _OLLAMA_HEALTH_CACHE[host]
+        if now - cached_at < ttl_seconds:
+            return cached_ok
+
+    version_url = f"{host}/api/version"
     req = urllib.request.Request(version_url, method="GET")
+    ok = False
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return 200 <= resp.status < 300
+            ok = 200 <= resp.status < 300
     except (urllib.error.URLError, TimeoutError, OSError):
-        return False
+        ok = False
+
+    _OLLAMA_HEALTH_CACHE[host] = (now, ok)
+    return ok
 
 
 def check_ollama_status(
     tags_url: str = DEFAULT_OLLAMA_TAGS_URL,
-    timeout: float = 1.5,
+    timeout: float = OLLAMA_HEALTH_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """Check whether a local Ollama server is reachable and report LLM engine."""
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     gemini_configured = bool(gemini_key)
     gemini_model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
     provider = os.getenv("LLM_PROVIDER", DEFAULT_LLM_PROVIDER).strip().lower()
+    host = re.sub(r"/api/tags/?$", "", tags_url).rstrip("/")
 
-    req = urllib.request.Request(tags_url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            models = [m.get("name") for m in body.get("models", []) if m.get("name")]
-            return {
-                "running": True,
-                "active_engine": "ollama",
-                "provider": provider,
-                "gemini_configured": gemini_configured,
-                "gemini_model": gemini_model,
-                "url": tags_url,
-                "models": models,
-                "message": f"Ollama online ({len(models)} model(s) available).",
-            }
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+    # Use cached /api/version result first to avoid repeated timeout lag
+    if not check_ollama_version(host, timeout=timeout):
         if gemini_configured and provider in {"auto", "gemini"}:
             return {
                 "running": False,
@@ -459,17 +522,52 @@ def check_ollama_status(
             "message": BOTH_LLM_OFFLINE_MSG if not gemini_configured else OLLAMA_OFFLINE_MSG,
         }
 
+    req = urllib.request.Request(tags_url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            models = [m.get("name") for m in body.get("models", []) if m.get("name")]
+            return {
+                "running": True,
+                "active_engine": "ollama",
+                "provider": provider,
+                "gemini_configured": gemini_configured,
+                "gemini_model": gemini_model,
+                "url": tags_url,
+                "models": models,
+                "message": f"Ollama online ({len(models)} model(s) available).",
+            }
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        _OLLAMA_HEALTH_CACHE[host] = (time.monotonic(), False)
+        return {
+            "running": False,
+            "active_engine": "gemini"
+            if (gemini_configured and provider in {"auto", "gemini"})
+            else "offline",
+            "provider": provider,
+            "gemini_configured": gemini_configured,
+            "gemini_model": gemini_model,
+            "url": tags_url,
+            "models": [],
+            "message": (
+                f"Ollama offline — Gemini fallback ready ({gemini_model})."
+                if (gemini_configured and provider in {"auto", "gemini"})
+                else (BOTH_LLM_OFFLINE_MSG if not gemini_configured else OLLAMA_OFFLINE_MSG)
+            ),
+        }
+
 
 def _build_draft_prompt(raw_text: str) -> str:
+    trimmed = trim_text_for_llm(raw_text)
     return (
         "You are designing a reusable document extraction template. "
-        "Return strict JSON ONLY with keys: template_id (snake_case string), "
+        "Return strict JSON ONLY matching the schema: template_id (snake_case string), "
         "headings (list of exact strings from document), "
         "labels (list of exact field labels from document), and "
-        "field_rules (list or object mapping canonical field name -> "
-        '{"source_label": exact label in document, "type": "string"|"number"|"date"}). '
+        "field_rules (list of {field, source_label, type} where type is "
+        "'string'|'number'|'date'). "
         "NEVER invent labels that do not appear in the document.\n\n"
-        f"DOCUMENT:\n{raw_text[:4000]}"
+        f"DOCUMENT:\n{trimmed}"
     )
 
 
@@ -503,6 +601,23 @@ def _normalize_proposal_rules(raw_rules: Any) -> dict[str, dict[str, str]]:
     return normalized
 
 
+def build_ollama_generate_payload(
+    raw_text: str,
+    *,
+    model: str = DEFAULT_OLLAMA_MODEL,
+    keep_alive: str | None = None,
+) -> dict[str, Any]:
+    """Build deterministic low-latency payload for Ollama ``/api/generate``."""
+    return {
+        "model": model,
+        "prompt": _build_draft_prompt(raw_text),
+        "keep_alive": keep_alive or os.getenv("OLLAMA_KEEP_ALIVE", DEFAULT_OLLAMA_KEEP_ALIVE),
+        "stream": False,
+        "options": {"temperature": 0},
+        "format": OLLAMA_FORMAT_SCHEMA,
+    }
+
+
 def _default_ollama_call(
     raw_text: str,
     *,
@@ -512,17 +627,14 @@ def _default_ollama_call(
     timeout: float = 8.0,
 ) -> dict[str, Any]:
     target_url = ollama_url or f"{ollama_host.rstrip('/')}/api/generate"
-    # Fast /api/version connect check so offline Ollama fails quickly
-    if not ollama_url and not check_ollama_version(ollama_host, timeout=min(timeout, 5.0)):
+    # Cached 45s /api/version check so offline Ollama fails immediately
+    if not ollama_url and not check_ollama_version(
+        ollama_host, timeout=min(timeout, OLLAMA_HEALTH_TIMEOUT_SECONDS)
+    ):
         raise ConnectionError(f"Ollama unreachable at {ollama_host}/api/version")
 
     payload = json.dumps(
-        {
-            "model": model,
-            "prompt": _build_draft_prompt(raw_text),
-            "format": "json",
-            "stream": False,
-        }
+        build_ollama_generate_payload(raw_text, model=model)
     ).encode("utf-8")
 
     req = urllib.request.Request(
@@ -928,10 +1040,61 @@ def process_document(
         gemini_fn=gemini_fn,
     )
     if new_draft is None:
+        is_offline = bool((verification or {}).get("ollama_offline"))
+        if is_offline:
+            # Queue layout fingerprint offline as PENDING_TEMPLATE without duplicating
+            pending_existing = next(
+                (
+                    t
+                    for t in templates
+                    if str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
+                    and t.get("layout_signature") == doc_sig
+                ),
+                None,
+            )
+            if pending_existing is not None:
+                pending_existing["reused_count"] = (
+                    int(pending_existing.get("reused_count", 0)) + 1
+                )
+                save_store(templates, store_path)
+                return {
+                    "action": "OLLAMA_UNAVAILABLE",
+                    "template_id": pending_existing["template_id"],
+                    "status": "PENDING_TEMPLATE",
+                    "created_by": pending_existing.get("created_by"),
+                    "match_score": 1.0,
+                    "reused_count": pending_existing["reused_count"],
+                    "layout_signature": doc_sig,
+                    "verification": verification,
+                }
+
+            pending_entry = {
+                "template_id": f"pending_{doc_sig[:8]}",
+                "status": "PENDING_TEMPLATE",
+                "headings": struct["headings"],
+                "labels": struct["labels"],
+                "field_rules": {},
+                "layout_signature": doc_sig,
+                "created_from": source_name,
+                "created_by": "offline_queue",
+                "reused_count": 0,
+                "created_at": _utc_now(),
+            }
+            templates.append(pending_entry)
+            save_store(templates, store_path)
+            return {
+                "action": "OLLAMA_UNAVAILABLE",
+                "template_id": pending_entry["template_id"],
+                "status": "PENDING_TEMPLATE",
+                "created_by": "offline_queue",
+                "match_score": draft_score,
+                "reused_count": 0,
+                "layout_signature": doc_sig,
+                "verification": verification,
+            }
+
         return {
-            "action": "OLLAMA_UNAVAILABLE"
-            if (verification or {}).get("ollama_offline")
-            else "DRAFT_REJECTED",
+            "action": "DRAFT_REJECTED",
             "template_id": None,
             "status": None,
             "created_by": None,
@@ -940,6 +1103,16 @@ def process_document(
             "layout_signature": doc_sig,
             "verification": verification,
         }
+
+    # Replace any matching PENDING_TEMPLATE placeholder once real DRAFT is created
+    templates = [
+        t
+        for t in templates
+        if not (
+            str(t.get("status") or "").upper() == "PENDING_TEMPLATE"
+            and t.get("layout_signature") == doc_sig
+        )
+    ]
 
     # Ensure unique template_id if slug already exists
     existing_ids = {t.get("template_id") for t in templates}

@@ -12,12 +12,17 @@ from pathlib import Path
 
 from approve import approve_template
 from templates import (
+    OLLAMA_FORMAT_SCHEMA,
     OLLAMA_OFFLINE_MSG,
+    build_ollama_generate_payload,
+    check_ollama_version,
+    clear_ollama_health_cache,
     compute_layout_signature,
     extract_document_structure,
     load_store,
     process_document,
     save_store,
+    trim_text_for_llm,
     verify_template_rules,
 )
 
@@ -275,8 +280,54 @@ class TestDynamicTemplates(unittest.TestCase):
                     ollama_fn=offline_ollama,
                 )
             self.assertEqual(res["action"], "OLLAMA_UNAVAILABLE")
+            self.assertEqual(res["status"], "PENDING_TEMPLATE")
             self.assertIn("Ollama is not running", buf.getvalue())
-            self.assertEqual(load_store(store_path), [])
+            store = load_store(store_path)
+            self.assertEqual(len(store), 1)
+            self.assertEqual(store[0]["status"], "PENDING_TEMPLATE")
+
+            # Repeating same offline unseen layout reuses PENDING_TEMPLATE entry
+            res2 = process_document(
+                _sample_doc("AF-778", "123.00"),
+                source_name="unseen_2.txt",
+                store_path=store_path,
+                llm_provider="auto",
+                gemini_api_key="",
+                ollama_fn=offline_ollama,
+            )
+            self.assertEqual(res2["status"], "PENDING_TEMPLATE")
+            store2 = load_store(store_path)
+            self.assertEqual(len(store2), 1)
+            self.assertEqual(store2[0]["reused_count"], 1)
+
+    def test_ollama_payload_keep_alive_schema_and_trimming(self) -> None:
+        long_lines = [f"Header Line {i}" for i in range(1, 61)]
+        long_lines.extend(f"Filler paragraph sentence {i}" for i in range(1, 40))
+        long_lines.append("Grand Total: $1,250.00")
+        long_lines.append("Invoice No: INV-999")
+        trimmed = trim_text_for_llm("\n".join(long_lines))
+        self.assertIn("Header Line 1", trimmed)
+        self.assertIn("Grand Total: $1,250.00", trimmed)
+        self.assertIn("Invoice No: INV-999", trimmed)
+        self.assertNotIn("Filler paragraph sentence 20", trimmed)
+
+        payload = build_ollama_generate_payload(trimmed, model="llama3.2")
+        self.assertEqual(payload["keep_alive"], "24h")
+        self.assertFalse(payload["stream"])
+        self.assertEqual(payload["options"], {"temperature": 0})
+        self.assertEqual(payload["format"], OLLAMA_FORMAT_SCHEMA)
+
+    def test_ollama_health_check_is_cached(self) -> None:
+        clear_ollama_health_cache()
+        from unittest.mock import patch
+
+        with patch("urllib.request.urlopen", side_effect=OSError("down")) as mock_open:
+            first = check_ollama_version("http://localhost:11999", timeout=0.5)
+            second = check_ollama_version("http://localhost:11999", timeout=0.5)
+            self.assertFalse(first)
+            self.assertFalse(second)
+            self.assertEqual(mock_open.call_count, 1)
+        clear_ollama_health_cache()
 
 
 if __name__ == "__main__":
