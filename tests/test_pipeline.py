@@ -18,13 +18,17 @@ import image_utils
 from ingest import IngestionError, validate_and_classify
 from pipeline import run_pipeline, str_to_bool
 from preprocess_image import (
+    apply_clahe,
     detect_text_angle,
     normalize_illumination,
     preprocess_image,
     preprocess_image_array,
+    preprocess_image_array_detailed,
     process_path,
     rotate_image,
+    scale_for_ocr,
     to_ink_grayscale,
+    unsharp_mask_sharpen,
 )
 
 
@@ -439,3 +443,37 @@ def test_dynamic_row_grouping_scales_with_box_height():
     )
     lines, _ = extract_image.extract_lines_from_ocr_result([fake_page])
     assert lines == ["Subtotal 1200.00", "Tax 60.00"]
+
+
+def test_scale_for_ocr_2x_bicubic_upscale():
+    small = np.full((300, 400, 3), 240, dtype=np.uint8)
+    upscaled, did_upscale = scale_for_ocr(small)
+    assert did_upscale is True
+    assert upscaled.shape[:2] == (600, 800)
+
+
+def test_apply_clahe_increases_local_contrast():
+    import cv2
+
+    gray = np.full((200, 200), 160, dtype=np.uint8)
+    cv2.putText(gray, "ABC", (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 2.0, 130, 4)
+    enhanced = apply_clahe(gray)
+    assert enhanced.shape == gray.shape
+    assert enhanced.dtype == np.uint8
+    assert float(enhanced.std()) > float(gray.std())
+
+
+def test_unsharp_mask_sharpen_and_telemetry():
+    import cv2
+
+    img = np.full((120, 160, 3), 240, dtype=np.uint8)
+    cv2.putText(img, "123", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (40, 40, 40), 2)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    sharp = unsharp_mask_sharpen(gray, amount=1.4, sigma=1.0)
+    assert sharp.shape == gray.shape
+    assert sharp.dtype == np.uint8
+
+    processed, info = preprocess_image_array_detailed(img)
+    assert processed.ndim == 2
+    assert info.upscaled is True
+    assert info.clahe_applied is True

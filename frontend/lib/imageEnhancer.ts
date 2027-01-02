@@ -102,13 +102,13 @@ export async function fastCanvasEnhance(rawSrc: string): Promise<string> {
 
 /**
  * Compresses and resizes an uploaded image client-side so the longest edge
- * is at most `maxEdge` px (default 1600px) at JPEG quality `quality` (0.85).
- * Slashes 7MB+ PNG uploads down to ~200-400KB for rapid API analysis.
+ * is at most `maxEdge` px (default 1280px) at JPEG quality `quality` (0.80).
+ * Slashes 7MB+ PNG uploads down to ~150-300KB for rapid API analysis.
  */
 export async function compressImageForUpload(
   file: File,
-  maxEdge = 1600,
-  quality = 0.85
+  maxEdge = 1280,
+  quality = 0.8
 ): Promise<CompressedUploadImage> {
   const isJfif =
     file.name.toLowerCase().endsWith(".jfif") ||

@@ -25,6 +25,10 @@ MAX_UPSCALE_FACTOR = 2.0
 PREPROCESS_MAX_SIDE = 2400
 SKEW_MIN_APPLY_DEG = 0.4
 SKEW_MAX_ABS_DEG = 25.0
+CLAHE_CLIP_LIMIT = 2.0
+CLAHE_TILE_GRID_SIZE = (8, 8)
+SHARPEN_AMOUNT = 1.4
+SHARPEN_SIGMA = 1.0
 
 
 @dataclass
@@ -37,6 +41,7 @@ class PreprocessInfo:
     red_watermark_suppressed: bool = False
     noise_sigma: float = 0.0
     contrast_stretched: bool = False
+    clahe_applied: bool = False
 
 
 def scale_for_ocr(
@@ -44,13 +49,13 @@ def scale_for_ocr(
     min_side: int = MIN_TARGET_SIDE,
     max_side: int = PREPROCESS_MAX_SIDE,
 ) -> tuple[np.ndarray, bool]:
-    """Resize image into the optimal resolution band for receipt OCR."""
+    """Resize image into the optimal resolution band using 2x bicubic upscaling."""
     height, width = image.shape[:2]
     longest = max(height, width)
     if longest > max_side:
         return resize_bgr_if_needed(image, max_side=max_side), False
     if 0 < longest < min_side:
-        scale = min(min_side / float(longest), MAX_UPSCALE_FACTOR)
+        scale = min(MAX_UPSCALE_FACTOR, max_side / float(longest))
         if scale > 1.05:
             new_w = max(1, int(round(width * scale)))
             new_h = max(1, int(round(height * scale)))
@@ -328,13 +333,35 @@ def adaptive_denoise(gray: np.ndarray, sigma: float) -> np.ndarray:
     )
 
 
-def mild_sharpen(gray: np.ndarray, noise_sigma: float = 0.0) -> np.ndarray:
-    """Subtle unsharp mask to crisp up soft text without amplifying background grain."""
-    if noise_sigma >= 6.0:
-        return gray
-    amount = 0.18 if noise_sigma >= 3.0 else 0.35
-    blur = cv2.GaussianBlur(gray, (0, 0), sigmaX=1.0)
+def apply_clahe(
+    gray: np.ndarray,
+    clip_limit: float = CLAHE_CLIP_LIMIT,
+    tile_grid_size: tuple[int, int] = CLAHE_TILE_GRID_SIZE,
+) -> np.ndarray:
+    """Apply Contrast Limited Adaptive Histogram Equalization (CLAHE) to enhance local text contrast."""
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=tile_grid_size)
+    return clahe.apply(gray)
+
+
+def unsharp_mask_sharpen(
+    gray: np.ndarray,
+    amount: float = SHARPEN_AMOUNT,
+    sigma: float = SHARPEN_SIGMA,
+) -> np.ndarray:
+    """Sharpen text strokes using unsharp masking (default: amount=1.4, sigma=1.0)."""
+    blur = cv2.GaussianBlur(gray, (0, 0), sigmaX=sigma)
     return cv2.addWeighted(gray, 1.0 + amount, blur, -amount, 0)
+
+
+def mild_sharpen(
+    gray: np.ndarray,
+    noise_sigma: float = 0.0,
+    amount: float = SHARPEN_AMOUNT,
+    sigma: float = SHARPEN_SIGMA,
+) -> np.ndarray:
+    """Unsharp mask to crisp up text (amount=1.4, sigma=1.0); softens slightly on heavy noise."""
+    effective_amount = amount * 0.5 if noise_sigma >= 6.0 else amount
+    return unsharp_mask_sharpen(gray, amount=effective_amount, sigma=sigma)
 
 
 def _projection_profile_angle(binary: np.ndarray) -> float:
@@ -554,8 +581,17 @@ def preprocess_image_array_detailed(
     if post_sigma >= 4.5:
         normalized = cv2.bilateralFilter(normalized, d=5, sigmaColor=24, sigmaSpace=24)
 
-    # Mildly sharpen faded/soft characters without amplifying noise.
-    sharpened = mild_sharpen(normalized, noise_sigma=post_sigma)
+    # Local adaptive contrast enhancement (CLAHE) for crisp faded/low-contrast text.
+    clahe_img = apply_clahe(normalized)
+    info.clahe_applied = True
+
+    # Unsharp mask sharpening (amount=1.4, sigma=1.0) to crisp up character edges.
+    sharpened = mild_sharpen(
+        clahe_img,
+        noise_sigma=post_sigma,
+        amount=SHARPEN_AMOUNT,
+        sigma=SHARPEN_SIGMA,
+    )
 
     angle = detect_text_angle(sharpened)
     info.angle = angle

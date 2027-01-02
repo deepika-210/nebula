@@ -774,13 +774,13 @@ export function UploadingWorkspace() {
             pipelineLabel: "Gemini 3.5 Flash-Lite + Nano Banana",
             progress: 14,
             step: 0,
-            statusLabel: "Compressing & resizing image (max 1600px)...",
+            statusLabel: "Compressing & resizing image (max 1280px)...",
           },
           ...prev,
         ]);
 
         try {
-          const compressed = await compressImageForUpload(file, 1600, 0.85);
+          const compressed = await compressImageForUpload(file, 1280, 0.8);
           const compressedKB = Math.max(1, Math.round(compressed.byteSize / 1024));
           updateJob(jobId, {
             progress: 48,
