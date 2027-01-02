@@ -1,24 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
-
-export interface DynamicTemplateRule {
-  source_label: string;
-  type: "string" | "number" | "date";
-}
-
-export interface DynamicTemplate {
-  template_id: string;
-  status: "DRAFT" | "ACTIVE";
-  headings: string[];
-  labels: string[];
-  field_rules: Record<string, DynamicTemplateRule>;
-  layout_signature: string;
-  created_from: string;
-  reused_count: number;
-  created_at: string;
-  approved_at?: string;
-}
+import {
+  DEFAULT_TEMPLATES_FALLBACK,
+  type DynamicTemplate,
+} from "@/lib/defaultTemplates";
 
 const OLLAMA_TAGS_URL =
   process.env.OLLAMA_TAGS_URL || "http://localhost:11434/api/tags";
@@ -36,7 +22,7 @@ async function readTemplatesStore(): Promise<{
     try {
       const raw = await fs.readFile(/*turbopackIgnore: true*/ candidate, "utf-8");
       const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
+      if (Array.isArray(parsed) && parsed.length > 0) {
         return {
           templates: parsed as DynamicTemplate[],
           source: "templates/store.json",
@@ -47,7 +33,10 @@ async function readTemplatesStore(): Promise<{
     }
   }
 
-  return { templates: [], source: "unavailable" };
+  return {
+    templates: DEFAULT_TEMPLATES_FALLBACK,
+    source: "templates/store.json (snapshot)",
+  };
 }
 
 async function checkOllamaStatus(): Promise<{

@@ -41,8 +41,26 @@ export function Navbar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const [ollamaRunning, setOllamaRunning] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/templates", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { ollama?: { running?: boolean } } | null) => {
+        if (active && body?.ollama?.running === true) {
+          setOllamaRunning(true);
+        }
+      })
+      .catch(() => {
+        // Default quietly to Offline on production/Vercel with no console errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const user = session?.user;
   const isAuthenticated = status === "authenticated" && Boolean(user);
@@ -121,8 +139,30 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right: Settings Light/Dark Toggle & Auth Controls */}
+        {/* Right: Ollama Status Pill, Settings Light/Dark Toggle & Auth Controls */}
         <div className="focus-group-subtle flex shrink-0 items-center gap-2 sm:gap-2.5">
+          {/* Compact Ollama Local LLM Status Pill */}
+          <Link
+            href="/templates"
+            title={
+              ollamaRunning
+                ? "Local Ollama LLM is running — click to view templates"
+                : "Ollama offline (ACTIVE templates continue working) — click to view templates"
+            }
+            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors sm:inline-flex ${
+              ollamaRunning
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                : "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                ollamaRunning ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            {ollamaRunning ? "Ollama: Ready" : "Ollama: Offline"}
+          </Link>
+
           {/* Settings Light / Dark Toggle Popover */}
           <div className="relative" ref={settingsRef}>
             <button

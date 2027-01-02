@@ -26,6 +26,7 @@ import {
   CloudUpload,
   Database,
   Download,
+  FileCode2,
   FileText,
   Files,
   HardDrive,
@@ -58,6 +59,12 @@ import { CameraModal } from "./CameraModal";
 import { AudioRecorderModal } from "./AudioRecorderModal";
 import { GoogleDriveModal } from "./GoogleDriveModal";
 import { DatasetPickerModal } from "./DatasetPickerModal";
+import { TemplatesModal } from "./TemplatesModal";
+import {
+  DEFAULT_TEMPLATES_FALLBACK,
+  getRecordTemplateMeta,
+  type TemplatesApiResponse,
+} from "@/lib/defaultTemplates";
 import { GoogleIcon } from "./GoogleIcon";
 import { NebulaLogo } from "./NebulaLogo";
 import { useUploadedFiles } from "./UploadedFilesProvider";
@@ -118,12 +125,15 @@ interface BatchStatus {
   currentFileName: string;
 }
 
-const FILTER_TABS: FilterCategory[] = [
+type TableFilterTab = FilterCategory | "Draft Templates";
+
+const FILTER_TABS: TableFilterTab[] = [
   "All",
   "Images",
   "Audio",
   "Documents",
   "Failed",
+  "Draft Templates",
 ];
 
 function getStatusBadgeClass(status: DbRecord["status"]) {
@@ -187,7 +197,7 @@ export function UploadingWorkspace() {
   const [isLoadingRecords, setIsLoadingRecords] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeFilter, setActiveFilter] = useState<FilterCategory>("All");
+  const [activeFilter, setActiveFilter] = useState<TableFilterTab>("All");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -196,6 +206,58 @@ export function UploadingWorkspace() {
   const [audioOpen, setAudioOpen] = useState(false);
   const [driveOpen, setDriveOpen] = useState(false);
   const [datasetOpen, setDatasetOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templatesData, setTemplatesData] =
+    useState<TemplatesApiResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/templates", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<TemplatesApiResponse>) : null))
+      .then((body) => {
+        if (active && body && Array.isArray(body.templates)) {
+          setTemplatesData(body);
+        }
+      })
+      .catch(() => {
+        // Fallback snapshot is used quietly if API unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveTemplates = useMemo<TemplatesApiResponse>(() => {
+    if (templatesData && templatesData.templates.length > 0) {
+      return templatesData;
+    }
+    const activeCount = DEFAULT_TEMPLATES_FALLBACK.filter(
+      (t) => t.status === "ACTIVE"
+    ).length;
+    const draftCount = DEFAULT_TEMPLATES_FALLBACK.filter(
+      (t) => t.status === "DRAFT"
+    ).length;
+    return {
+      templates: DEFAULT_TEMPLATES_FALLBACK,
+      source: "templates/store.json (snapshot)",
+      summary: {
+        total: DEFAULT_TEMPLATES_FALLBACK.length,
+        active: activeCount,
+        draft: draftCount,
+        totalReuses: DEFAULT_TEMPLATES_FALLBACK.reduce(
+          (sum, t) => sum + t.reused_count,
+          0
+        ),
+      },
+      ollama: {
+        running: false,
+        url: "http://localhost:11434/api/tags",
+        models: [],
+        message:
+          "Ollama is not running — skipping draft generation; ACTIVE templates continue to work.",
+      },
+    };
+  }, [templatesData]);
 
   const [compressionOpen, setCompressionOpen] = useState(false);
   const [oversizedFile, setOversizedFile] = useState<OversizedFileInfo | null>(
@@ -1510,7 +1572,11 @@ export function UploadingWorkspace() {
   const filteredRecords = useMemo(() => {
     return records.filter((rec) => {
       const matchesFilter =
-        activeFilter === "All" || rec.category === activeFilter;
+        activeFilter === "All"
+          ? true
+          : activeFilter === "Draft Templates"
+            ? getRecordTemplateMeta(rec).status === "DRAFT"
+            : rec.category === activeFilter;
       const matchesSearch = rec.fileName
         .toLowerCase()
         .includes(searchQuery.trim().toLowerCase());
@@ -1926,8 +1992,8 @@ export function UploadingWorkspace() {
             </p>
           </div>
 
-          {/* Browse Test Dataset Button */}
-          <div className="mt-4 flex justify-center">
+          {/* Browse Test Dataset & Dynamic Templates Buttons */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={() => setDatasetOpen(true)}
@@ -1935,6 +2001,16 @@ export function UploadingWorkspace() {
             >
               <Database className="h-3.5 w-3.5" />
               Browse Test Dataset (40 Samples)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-xs transition-colors hover:border-emerald-400 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:border-emerald-400 dark:hover:bg-emerald-500/25 dark:hover:text-white"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              Templates ({effectiveTemplates.summary.active} Active,{" "}
+              {effectiveTemplates.summary.draft} Draft)
             </button>
           </div>
         </div>
@@ -2098,7 +2174,9 @@ export function UploadingWorkspace() {
                 const count =
                   tab === "All"
                     ? records.length
-                    : records.filter((r) => r.category === tab).length;
+                    : tab === "Draft Templates"
+                      ? effectiveTemplates.summary.draft
+                      : records.filter((r) => r.category === tab).length;
                 return (
                   <button
                     key={tab}
@@ -2155,6 +2233,7 @@ export function UploadingWorkspace() {
                 <th className="px-3 py-3">Name</th>
                 <th className="px-3 py-3">Content Type</th>
                 <th className="px-3 py-3">Detected</th>
+                <th className="px-3 py-3">Template</th>
                 <th className="px-3 py-3">Result</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -2164,7 +2243,7 @@ export function UploadingWorkspace() {
               {isLoadingRecords ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
                     Loading saved records...
@@ -2173,12 +2252,31 @@ export function UploadingWorkspace() {
               ) : pageRecords.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-10 text-center text-xs text-slate-500 dark:text-slate-400"
                   >
-                    {records.length === 0
-                      ? "No files processed yet. Drop any receipt image or document above to analyze it with Gemini Vision and save it permanently."
-                      : "No files match the current search or filter."}
+                    {activeFilter === "Draft Templates" ? (
+                      <div className="flex flex-col items-center gap-2.5">
+                        <p>
+                          {effectiveTemplates.summary.draft} saved DRAFT template
+                          {effectiveTemplates.summary.draft === 1 ? "" : "s"}{" "}
+                          awaiting CLI approval (no uploaded records linked to a
+                          draft yet).
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setTemplatesOpen(true)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
+                        >
+                          <FileCode2 className="h-3.5 w-3.5" />
+                          Inspect Draft Templates ({effectiveTemplates.summary.draft})
+                        </button>
+                      </div>
+                    ) : records.length === 0 ? (
+                      "No files processed yet. Drop any receipt image or document above to analyze it with Gemini Vision and save it permanently."
+                    ) : (
+                      "No files match the current search or filter."
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -2208,38 +2306,48 @@ export function UploadingWorkspace() {
                         {record.contentType}
                       </td>
                       <td className="px-3 py-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                            {record.detectedType.replaceAll("_", " ")}
-                          </span>
-                          {(() => {
-                            const meta = record.extractedJson ?? {};
-                            const rawStatus =
-                              typeof meta.template_status === "string"
-                                ? meta.template_status
-                                : typeof meta.templateStatus === "string"
-                                  ? meta.templateStatus
-                                  : null;
-                            const reused =
-                              meta.template_reused === true ||
-                              meta.templateReused === true;
-                            if (!rawStatus && !reused) return null;
-                            const upper = (rawStatus ?? "").toUpperCase();
-                            const badgeClass =
-                              upper === "ACTIVE"
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                : upper === "DRAFT"
-                                  ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
-                                  : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300";
+                        <span className="inline-flex rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 capitalize dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                          {record.detectedType.replaceAll("_", " ")}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3">
+                        {(() => {
+                          const tpl = getRecordTemplateMeta(record);
+                          if (!tpl.templateId && !tpl.status && !tpl.reused) {
                             return (
-                              <span
-                                className={`inline-flex rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badgeClass}`}
-                              >
-                                {reused ? "Reused" : upper}
+                              <span className="text-slate-400 dark:text-slate-500">
+                                —
                               </span>
                             );
-                          })()}
-                        </div>
+                          }
+                          const shortLabel = tpl.templateId
+                            ? tpl.status
+                              ? `${tpl.templateId} (${tpl.status})`
+                              : tpl.templateId
+                            : (tpl.status ?? "");
+                          const badgeClass =
+                            tpl.status === "ACTIVE"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300"
+                              : tpl.status === "DRAFT"
+                                ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300"
+                                : "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200";
+                          return (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {shortLabel && (
+                                <span
+                                  className={`inline-flex rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${badgeClass}`}
+                                >
+                                  {shortLabel}
+                                </span>
+                              )}
+                              {tpl.reused && (
+                                <span className="inline-flex rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300">
+                                  ↳ Reused
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-3 text-slate-700 dark:text-slate-200">
                         <div>
@@ -2385,6 +2493,12 @@ export function UploadingWorkspace() {
         onSelectFile={(file, sourceLabel) =>
           void enqueueFiles([file], sourceLabel)
         }
+      />
+
+      <TemplatesModal
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        data={effectiveTemplates}
       />
 
       <CompressionModal
